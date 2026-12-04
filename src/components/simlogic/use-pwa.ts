@@ -18,8 +18,9 @@ export function usePwa(): { canInstall: boolean; install: () => Promise<void> } 
   useEffect(() => {
     // In development the worker would serve stale bundles and fight hot reload.
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
+      const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
       navigator.serviceWorker
-        .register("/sw.js")
+        .register(`${base}/sw.js`, { scope: `${base}/` })
         .then(() => navigator.serviceWorker.ready)
         .then((registration) => {
           // Files fetched before the worker took control are not in its cache yet.

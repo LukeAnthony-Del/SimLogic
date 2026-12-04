@@ -24,6 +24,7 @@ export const metadata: Metadata = {
     title: "SimLogic",
     statusBarStyle: "black-translucent",
   },
+  manifest: "/manifest.webmanifest",
   icons: {
     apple: "/icons/apple-touch-icon.png",
   },
