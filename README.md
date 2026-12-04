@@ -1,36 +1,65 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SimLogic
 
-## Getting Started
+SimLogic is an installable (PWA) digital logic simulator. You wire switches and transistors together on an endless grid, watch signals travel live, then save the circuit as a block that appears in your sidebar and can be dropped into the next, bigger circuit.
 
-First, run the development server:
+## Using it
+
+- **Add parts** by dragging them from the sidebar onto the grid, or tapping them.
+- **Wire** by dragging from one pin to another. Signals run from a pin on the right of a part to a pin on the left or top of another.
+- **Switch inputs** by clicking them. Wires and lamps light up green when they carry a signal.
+- **Move around** by dragging empty space; scroll or pinch to zoom.
+- **Save as block** turns the whole canvas into one block. Its Inputs become pins on the left, its Outputs pins on the right. Blocks can contain other blocks.
+- **Edit or delete a block** from the menu beside it in the sidebar.
+- Shift-drag selects several parts, Delete removes the selection, Ctrl/Cmd+Z undoes.
+
+### The parts
+
+| Part | What it does |
+| --- | --- |
+| Input | A switch you click on and off |
+| Output | A lamp that lights when it gets a signal |
+| Power | Always on |
+| Transistor | Passes In to Out while Gate is on |
+| Inverting transistor | Passes In to Out while Gate is off |
+
+Several wires into one pin act as OR. That is enough to build anything: Power into an inverting transistor is NOT, two transistors in a row are AND, and so on.
+
+Circuits and blocks are stored in the browser's `localStorage` on your device. There is no account or server.
+
+## Running locally
+
+Requires Node.js 20 or newer.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev        # http://localhost:4747
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Offline support and installation use a service worker, which is only registered in a production build:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run build
+npm start          # http://localhost:4747
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Browsers only allow installing from `localhost` or an HTTPS address.
 
-## Learn More
+## Other commands
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm test           # simulator unit tests (Vitest)
+npm run lint       # ESLint
+npm run icons      # regenerate every app icon from assets/icon.svg
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+To change the app icon, replace `assets/icon.svg` (or pass another image: `npm run icons -- path/to/image.png`) and run `npm run icons`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## How it is put together
 
-## Deploy on Vercel
+- `src/lib/circuit.ts`: the circuit data model and the size and pin positions of each part.
+- `src/lib/sim.ts`: the simulator. It flattens the canvas, expanding blocks all the way down to transistors, and re-evaluates until signals settle. Circuits that never settle (a NOT gate feeding itself) keep ticking.
+- `src/lib/workspace.ts`: undo history, saving and editing blocks, and persistence.
+- `src/components/simlogic/`: the canvas, sidebar and dialogs.
+- `public/sw.js`, `src/app/manifest.ts`: what makes the app installable and usable offline.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Built with Next.js, TypeScript, Tailwind CSS and shadcn/ui.
