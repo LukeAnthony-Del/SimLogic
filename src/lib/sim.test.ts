@@ -244,4 +244,42 @@ describe("simulator", () => {
     sim.update(withInputs(circuit, { a: true }), LIBRARY);
     expect(lamp(sim, "q")).toBe(false);
   });
+
+  it("lights each seven-segment pin independently", () => {
+    // Digit pattern for "3": a b c d g
+    const circuit: Circuit = {
+      nodes: [
+        node("a", "input"),
+        node("b", "input"),
+        node("c", "input"),
+        node("d", "input"),
+        node("e", "input"),
+        node("f", "input"),
+        node("g", "input"),
+        node("disp", "sevenseg"),
+      ],
+      wires: [
+        wire("a:out", "disp:a"),
+        wire("b:out", "disp:b"),
+        wire("c:out", "disp:c"),
+        wire("d:out", "disp:d"),
+        wire("e:out", "disp:e"),
+        wire("f:out", "disp:f"),
+        wire("g:out", "disp:g"),
+      ],
+    };
+    const sim = simulator();
+    sim.update(
+      withInputs(circuit, { a: true, b: true, c: true, d: true, e: false, f: false, g: true }),
+      new Map(),
+    );
+    const snap = sim.getSnapshot();
+    expect(readPin(snap, "disp", "a", "in")).toBe(true);
+    expect(readPin(snap, "disp", "b", "in")).toBe(true);
+    expect(readPin(snap, "disp", "c", "in")).toBe(true);
+    expect(readPin(snap, "disp", "d", "in")).toBe(true);
+    expect(readPin(snap, "disp", "e", "in")).toBe(false);
+    expect(readPin(snap, "disp", "f", "in")).toBe(false);
+    expect(readPin(snap, "disp", "g", "in")).toBe(true);
+  });
 });

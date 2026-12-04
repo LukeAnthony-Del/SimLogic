@@ -46,6 +46,77 @@ export interface NodeShapeProps {
   nodeId?: string;
 }
 
+/** Classic a–g segment polygons, in pin order, drawn inside a 48×80 digit cell. */
+const SEG_PATHS = [
+  "M8 6 H40 L44 10 L40 14 H8 L4 10 Z", // a
+  "M42 12 L46 16 V36 L42 40 L38 36 V16 Z", // b
+  "M42 44 L46 48 V68 L42 72 L38 68 V48 Z", // c
+  "M8 70 H40 L44 74 L40 78 H8 L4 74 Z", // d
+  "M6 44 L10 48 V68 L6 72 L2 68 V48 Z", // e
+  "M6 12 L10 16 V36 L6 40 L2 36 V16 Z", // f
+  "M8 38 H40 L44 42 L40 46 H8 L4 42 Z", // g
+] as const;
+
+const SEG_ON = "#f87171";
+const SEG_OFF = "#2a1216";
+
+function SevenSegBody({
+  w,
+  h,
+  pinValues,
+  pinYs,
+}: {
+  w: number;
+  h: number;
+  pinValues: string;
+  pinYs: number[];
+}) {
+  const digitX = w - 62;
+  const digitY = (h - 80) / 2;
+  return (
+    <>
+      <rect width={w} height={h} rx={10} fill={COLORS.body} stroke={COLORS.stroke} strokeWidth={1.5} />
+      {pinYs.map((y, i) => (
+        <text
+          key={i}
+          x={10}
+          y={y}
+          dominantBaseline="central"
+          fontSize={10}
+          fontWeight={600}
+          fill={COLORS.text}
+        >
+          {"abcdefg"[i]}
+        </text>
+      ))}
+      <rect
+        x={digitX - 6}
+        y={digitY - 6}
+        width={60}
+        height={92}
+        rx={6}
+        fill="#0a0608"
+        stroke="#1f1216"
+        strokeWidth={1}
+      />
+      <g transform={`translate(${digitX}, ${digitY})`}>
+        {SEG_PATHS.map((d, i) => {
+          const on = pinValues[i] === "1";
+          return (
+            <path
+              key={i}
+              d={d}
+              fill={on ? SEG_ON : SEG_OFF}
+              opacity={on ? 1 : 0.85}
+              style={on ? { filter: "drop-shadow(0 0 3px rgba(248,113,113,0.55))" } : undefined}
+            />
+          );
+        })}
+      </g>
+    </>
+  );
+}
+
 function TransistorBody({ kind, pinValues }: { kind: "nmos" | "pmos"; pinValues: string }) {
   const inOn = pinValues[0] === "1";
   const gateOn = pinValues[1] === "1";
@@ -153,6 +224,11 @@ function NodeShapeImpl({
     case "nmos":
     case "pmos":
       body = <TransistorBody kind={kind} pinValues={pinValues} />;
+      break;
+    case "sevenseg":
+      body = (
+        <SevenSegBody w={w} h={h} pinValues={pinValues} pinYs={pins.map((p) => p.y)} />
+      );
       break;
     case "block": {
       const missing = blockName === undefined;

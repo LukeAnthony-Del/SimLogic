@@ -167,7 +167,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 const STORAGE_KEY = "simlogic.workspace.v1";
 const CORRUPT_KEY = "simlogic.workspace.corrupt";
 
-const KINDS = new Set(["input", "output", "power", "nmos", "pmos", "block"]);
+const KINDS = new Set(["input", "output", "power", "nmos", "pmos", "sevenseg", "block"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;

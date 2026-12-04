@@ -55,7 +55,7 @@ export function HelpDialog({
 
         <Section title="Parts">
           <ul className="grid gap-1">
-            {(["input", "output", "power", "nmos", "pmos"] as const).map((kind) => (
+            {(["input", "output", "power", "nmos", "pmos", "sevenseg"] as const).map((kind) => (
               <li key={kind}>
                 <span className="font-medium text-foreground">{PART_INFO[kind].name}.</span>{" "}
                 {PART_INFO[kind].hint}

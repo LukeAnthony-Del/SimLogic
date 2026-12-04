@@ -43,7 +43,14 @@ interface PaletteProps extends PaletteDragHandlers {
   onDeleteBlock: (id: string) => void;
 }
 
-const PARTS: Exclude<PartKind, "block">[] = ["input", "output", "power", "nmos", "pmos"];
+const PARTS: Exclude<PartKind, "block">[] = [
+  "input",
+  "output",
+  "power",
+  "nmos",
+  "pmos",
+  "sevenseg",
+];
 
 const SAMPLE_PINS: Record<Exclude<PartKind, "block">, string> = {
   input: "1",
@@ -51,6 +58,8 @@ const SAMPLE_PINS: Record<Exclude<PartKind, "block">, string> = {
   power: "1",
   nmos: "111",
   pmos: "101",
+  // All segments on → shows an 8 in the palette preview.
+  sevenseg: "1111111",
 };
 
 function Entry({

@@ -1,4 +1,4 @@
-import type { BlockMap, Circuit, CircuitNode, PinRef } from "./circuit";
+import { SEVEN_SEG_PINS, type BlockMap, type Circuit, type CircuitNode, type PinRef } from "./circuit";
 
 /**
  * The simulator flattens the canvas (expanding saved blocks all the way down)
@@ -6,7 +6,7 @@ import type { BlockMap, Circuit, CircuitNode, PinRef } from "./circuit";
  *
  *   SWITCH  a top-level input, set by the user
  *   CONST   power, always 1
- *   BUFFER  OR of everything wired into it (outputs, and inputs inside blocks)
+ *   BUFFER  OR of everything wired into it (outputs, display segments, inputs inside blocks)
  *   NMOS    in AND gate
  *   PMOS    in AND NOT gate
  *
@@ -85,6 +85,11 @@ export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
         case "pmos":
           inst.signals.set(node.id, add(PMOS, key));
           break;
+        case "sevenseg":
+          for (const pin of SEVEN_SEG_PINS) {
+            inst.signals.set(`${node.id}:${pin}`, add(BUFFER, `${key}/${pin}`));
+          }
+          break;
         case "block": {
           const def = node.blockId ? blocks.get(node.blockId) : undefined;
           // A block that (through corrupted data) contains itself is left unconnected.
@@ -105,7 +110,13 @@ export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
       return child.nodes.get(ref.pin)?.kind === "output" ? child.signals.get(ref.pin) : undefined;
     }
     const node = inst.nodes.get(ref.node);
-    if (!node || ref.pin !== "out" || node.kind === "output" || node.kind === "block") {
+    if (
+      !node ||
+      ref.pin !== "out" ||
+      node.kind === "output" ||
+      node.kind === "sevenseg" ||
+      node.kind === "block"
+    ) {
       return undefined;
     }
     return inst.signals.get(node.id);
@@ -119,8 +130,13 @@ export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
       return signal === undefined ? undefined : a[signal];
     }
     const node = inst.nodes.get(ref.node);
-    const signal = node ? inst.signals.get(node.id) : undefined;
-    if (!node || signal === undefined) return undefined;
+    if (!node) return undefined;
+    if (node.kind === "sevenseg") {
+      const signal = inst.signals.get(`${node.id}:${ref.pin}`);
+      return signal === undefined ? undefined : a[signal];
+    }
+    const signal = inst.signals.get(node.id);
+    if (signal === undefined) return undefined;
     if (node.kind === "output") return ref.pin === "in" ? a[signal] : undefined;
     if (node.kind === "nmos" || node.kind === "pmos") {
       if (ref.pin === "in") return a[signal];
@@ -154,6 +170,13 @@ export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
         if (signal === undefined) continue;
         if (inner.kind === "output") outPins.set(`${node.id}:${inner.id}`, signal);
         if (inner.kind === "input") inPins.set(`${node.id}:${inner.id}`, a[signal]);
+      }
+      continue;
+    }
+    if (node.kind === "sevenseg") {
+      for (const pin of SEVEN_SEG_PINS) {
+        const seg = root.signals.get(`${node.id}:${pin}`);
+        if (seg !== undefined) inPins.set(`${node.id}:${pin}`, a[seg]);
       }
       continue;
     }

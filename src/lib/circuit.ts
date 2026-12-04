@@ -1,4 +1,15 @@
-export type PartKind = "input" | "output" | "power" | "nmos" | "pmos" | "block";
+export type PartKind =
+  | "input"
+  | "output"
+  | "power"
+  | "nmos"
+  | "pmos"
+  | "sevenseg"
+  | "block";
+
+/** Segment pins of a seven-segment display, in standard a–g order. */
+export const SEVEN_SEG_PINS = ["a", "b", "c", "d", "e", "f", "g"] as const;
+export type SevenSegPin = (typeof SEVEN_SEG_PINS)[number];
 
 export interface CircuitNode {
   id: string;
@@ -70,6 +81,10 @@ export const PART_INFO: Record<
     name: "Inverting transistor",
     hint: "Lets In through to Out while Gate is off.",
   },
+  sevenseg: {
+    name: "7-segment",
+    hint: "Lights segments a–g from seven input pins.",
+  },
 };
 
 let idCounter = 0;
@@ -101,6 +116,9 @@ export interface NodeGeom {
   h: number;
   pins: PinGeom[];
 }
+
+const SEVEN_SEG_H = SEVEN_SEG_PINS.length * GRID + GRID;
+const SEVEN_SEG_W = 100;
 
 const SIMPLE_GEOMETRY: Record<Exclude<PartKind, "block">, NodeGeom> = {
   input: {
@@ -135,6 +153,18 @@ const SIMPLE_GEOMETRY: Record<Exclude<PartKind, "block">, NodeGeom> = {
       { id: "gate", label: "Gate", io: "in", x: 30, y: 0, dir: "up" },
       { id: "out", label: "Out", io: "out", x: 60, y: 20, dir: "right" },
     ],
+  },
+  sevenseg: {
+    w: SEVEN_SEG_W,
+    h: SEVEN_SEG_H,
+    pins: SEVEN_SEG_PINS.map((id, i) => ({
+      id,
+      label: id,
+      io: "in" as const,
+      x: 0,
+      y: GRID + i * GRID,
+      dir: "left" as const,
+    })),
   },
 };
 
