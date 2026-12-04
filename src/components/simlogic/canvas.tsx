@@ -67,7 +67,14 @@ type Gesture =
       /** Input to flip if the press turns out to be a click rather than a drag. */
       toggleId: string | null;
     }
-  | { type: "wire" }
+  | {
+      type: "wire";
+      startX: number;
+      startY: number;
+      moved: boolean;
+      /** Input whose out pin was pressed; a short click toggles it instead of wiring. */
+      toggleId: string | null;
+    }
   | { type: "box" }
   | { type: "pinch"; distance: number; midX: number; midY: number; view: View };
 
@@ -218,7 +225,14 @@ export function Canvas({
       const from = layout.pins.get(`${pinEl.dataset.pinNode}:${pinEl.dataset.pinId}`);
       if (from) {
         const world = toWorld(e.clientX, e.clientY);
-        gesture.current = { type: "wire" };
+        const owner = circuit.nodes.find((n) => n.id === from.node);
+        gesture.current = {
+          type: "wire",
+          startX: e.clientX,
+          startY: e.clientY,
+          moved: false,
+          toggleId: owner?.kind === "input" && from.pin === "out" ? owner.id : null,
+        };
         setDraft({ from, x: world.x, y: world.y, target: null });
       }
       return;
@@ -329,6 +343,9 @@ export function Canvas({
         return;
       }
       case "wire": {
+        if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) >= 5) {
+          g.moved = true;
+        }
         const world = toWorld(e.clientX, e.clientY);
         setDraft((d) =>
           d && {
@@ -370,7 +387,17 @@ export function Canvas({
       case "wire": {
         const d = draft;
         setDraft(null);
-        if (cancelled || !d?.target) return;
+        if (cancelled) return;
+        // A short press on an Input's out pin is a toggle, not a failed wire.
+        if (!g.moved && !d?.target && g.toggleId) {
+          const id = g.toggleId;
+          onChange(
+            { ...circuit, nodes: circuit.nodes.map((n) => (n.id === id ? { ...n, on: !n.on } : n)) },
+            false,
+          );
+          return;
+        }
+        if (!d?.target) return;
         const [source, sink] = d.from.io === "out" ? [d.from, d.target] : [d.target, d.from];
         const from: PinRef = { node: source.node, pin: source.pin };
         const to: PinRef = { node: sink.node, pin: sink.pin };

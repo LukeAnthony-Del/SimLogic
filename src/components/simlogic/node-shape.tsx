@@ -103,6 +103,8 @@ function NodeShapeImpl({
     case "input":
       body = (
         <>
+          {/* Invisible hit target so a click on the switch is easy to land. */}
+          <rect width={w} height={h} rx={10} fill="transparent" />
           <rect width={w} height={h} rx={10} fill={COLORS.body} stroke={COLORS.stroke} strokeWidth={1.5} />
           {lit && <circle cx={20} cy={20} r={15} fill={COLORS.on} opacity={0.2} />}
           <circle

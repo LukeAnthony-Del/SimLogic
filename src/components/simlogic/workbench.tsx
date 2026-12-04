@@ -266,9 +266,28 @@ export default function Workbench() {
     const geom = nodeGeometry(item, blockMap);
     let x = snap(centerX - geom.w / 2);
     let y = snap(centerY - geom.h / 2);
-    while (canvas.nodes.some((n) => n.x === x && n.y === y)) {
-      x += GRID;
-      y += GRID;
+    // Spiral outward until the new part does not sit on top of an existing one.
+    const overlaps = (px: number, py: number) =>
+      canvas.nodes.some((n) => {
+        const g = nodeGeometry(n, blockMap);
+        return px < n.x + g.w && px + geom.w > n.x && py < n.y + g.h && py + geom.h > n.y;
+      });
+    if (overlaps(x, y)) {
+      let found = false;
+      for (let ring = 1; ring <= 24 && !found; ring++) {
+        for (let dx = -ring; dx <= ring && !found; dx++) {
+          for (let dy = -ring; dy <= ring && !found; dy++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+            const nx = x + dx * GRID;
+            const ny = y + dy * GRID;
+            if (!overlaps(nx, ny)) {
+              x = nx;
+              y = ny;
+              found = true;
+            }
+          }
+        }
+      }
     }
     const node: CircuitNode = { id: uid(), kind: item.kind, x, y };
     if (item.kind === "block") node.blockId = item.blockId;
