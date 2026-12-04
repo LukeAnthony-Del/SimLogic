@@ -1,5 +1,7 @@
 # SimLogic
 
+**Live site:** https://lukeanthony-del.github.io/SimLogic/
+
 SimLogic is an installable (PWA) digital logic simulator. You wire switches and transistors together on an endless grid, watch signals travel live, then save the circuit as a block that appears in your sidebar and can be dropped into the next, bigger circuit.
 
 ## Using it
