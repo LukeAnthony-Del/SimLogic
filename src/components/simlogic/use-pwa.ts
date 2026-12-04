@@ -18,9 +18,20 @@ export function usePwa(): { canInstall: boolean; install: () => Promise<void> } 
   useEffect(() => {
     // In development the worker would serve stale bundles and fight hot reload.
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {
-        // Offline support is an enhancement; the app runs fine without it.
-      });
+      navigator.serviceWorker
+        .register("/sw.js")
+        .then(() => navigator.serviceWorker.ready)
+        .then((registration) => {
+          // Files fetched before the worker took control are not in its cache yet.
+          const urls = performance
+            .getEntriesByType("resource")
+            .map((entry) => entry.name)
+            .filter((name) => name.startsWith(window.location.origin));
+          registration.active?.postMessage({ type: "cache-urls", urls });
+        })
+        .catch(() => {
+          // Offline support is an enhancement; the app runs fine without it.
+        });
     }
 
     const onPrompt = (e: Event) => {
