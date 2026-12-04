@@ -12,6 +12,7 @@ SimLogic is an installable (PWA) digital logic simulator. You wire switches and 
 - **Move around** by dragging empty space; scroll or pinch to zoom.
 - **Save as block** turns the whole canvas into one block. Its Inputs become pins on the left, its Outputs pins on the right. Blocks can contain other blocks.
 - **Edit or delete a block** from the menu beside it in the sidebar.
+- **Save / open project** (menu) keeps the whole workspace — canvas and blocks — in a named library on this device. **Download project file** / **Open project file** move a project between browsers as a `.simlogic.json` file.
 - Shift-drag selects several parts, Delete removes the selection, Ctrl/Cmd+Z undoes.
 
 ### The parts

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { assetPath } from "@/lib/assets";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -14,19 +15,25 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const base = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
 export const metadata: Metadata = {
   title: "SimLogic",
   description:
     "A digital logic simulator: wire switches and transistors on an endless grid, then save circuits as blocks to build bigger ones.",
   applicationName: "SimLogic",
+  metadataBase: base
+    ? new URL("https://lukeanthony-del.github.io/SimLogic/")
+    : undefined,
   appleWebApp: {
     capable: true,
     title: "SimLogic",
     statusBarStyle: "black-translucent",
   },
-  manifest: "/manifest.webmanifest",
+  manifest: assetPath("/manifest.webmanifest"),
   icons: {
-    apple: "/icons/apple-touch-icon.png",
+    icon: [{ url: assetPath("/icons/icon-192.png"), sizes: "192x192", type: "image/png" }],
+    apple: assetPath("/icons/apple-touch-icon.png"),
   },
 };
 

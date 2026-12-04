@@ -32,7 +32,8 @@ export type WorkspaceAction =
   | { type: "editBlock"; id: string }
   | { type: "cancelEdit" }
   | { type: "deleteBlock"; id: string }
-  | { type: "restoreBlock"; block: BlockDef; index: number };
+  | { type: "restoreBlock"; block: BlockDef; index: number }
+  | { type: "replaceWorkspace"; workspace: Workspace };
 
 const HISTORY_LIMIT = 100;
 
@@ -153,6 +154,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       blocks.splice(Math.min(action.index, blocks.length), 0, action.block);
       return { ...state, blocks };
     }
+
+    case "replaceWorkspace":
+      return {
+        ...action.workspace,
+        past: [],
+        future: [],
+      };
   }
 }
 

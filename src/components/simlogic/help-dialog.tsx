@@ -84,12 +84,20 @@ export function HelpDialog({
           </p>
         </Section>
 
+        <Section title="Projects">
+          <p>
+            Use Save project in the menu to keep the whole workspace (canvas and blocks) in your
+            project library on this device. Open project brings one back. Download project file /
+            Open project file move a project between browsers as a <code>.simlogic.json</code> file.
+          </p>
+        </Section>
+
         <Section title="Installing">
           <p>
             In Chrome or Edge, choose Install app from the menu here or from the address bar. On
             iPhone and iPad, open the Share menu in Safari and choose Add to Home Screen. Once
-            installed, SimLogic opens in its own window and works offline. Your circuits are stored
-            on this device.
+            installed, SimLogic opens in its own window and works offline. Your circuits and projects
+            are stored on this device.
           </p>
         </Section>
 

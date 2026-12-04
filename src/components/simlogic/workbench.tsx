@@ -10,13 +10,16 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import Image from "next/image";
 import {
   CircleHelp,
   Download,
   Eraser,
+  FileDown,
+  FileUp,
+  FolderOpen,
   Maximize,
   Menu,
+  Plus,
   Redo2,
   Save,
   Trash2,
@@ -30,10 +33,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { assetPath } from "@/lib/assets";
 import {
   BLOCK_COLORS,
   EMPTY_CIRCUIT,
@@ -51,6 +56,21 @@ import {
   type Circuit,
   type CircuitNode,
 } from "@/lib/circuit";
+import {
+  deleteProjectFromLibrary,
+  downloadProjectFile,
+  listProjects,
+  loadProjectDocument,
+  loadSession,
+  newBlankWorkspace,
+  projectFromWorkspace,
+  readProjectFile,
+  saveProjectToLibrary,
+  saveSession,
+  workspaceFromProject,
+  type ProjectMeta,
+  type SessionMeta,
+} from "@/lib/projects";
 import { EMPTY_SNAPSHOT, Simulator, type SimSnapshot } from "@/lib/sim";
 import {
   loadWorkspace,
@@ -63,6 +83,11 @@ import { Canvas, zoomAt, type View } from "./canvas";
 import { HelpDialog } from "./help-dialog";
 import { NodeShape } from "./node-shape";
 import { Palette, type PaletteItem } from "./palette";
+import {
+  OpenProjectDialog,
+  SaveProjectDialog,
+  useProjectFilePicker,
+} from "./project-dialogs";
 import { SaveBlockDialog } from "./save-block-dialog";
 import { usePwa } from "./use-pwa";
 
@@ -180,7 +205,13 @@ export default function Workbench() {
   const [drag, setDrag] = useState<{ item: PaletteItem; x: number; y: number } | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [saveProjectOpen, setSaveProjectOpen] = useState(false);
+  const [saveProjectMode, setSaveProjectMode] = useState<"save" | "save-as">("save");
+  const [openProjectOpen, setOpenProjectOpen] = useState(false);
+  const [projectList, setProjectList] = useState<ProjectMeta[]>([]);
+  const [session, setSession] = useState<SessionMeta>(() => loadSession());
   const labelEditRecorded = useRef(false);
+  const pendingFit = useRef<Circuit | null>(null);
   const { canInstall, install } = usePwa();
 
   useEffect(() => {
@@ -252,6 +283,113 @@ export default function Workbench() {
     const { width, height } = areaSize();
     setView(fitView(circuit, blockMap, width, height));
   };
+
+  useEffect(() => {
+    if (!pendingFit.current) return;
+    const circuit = pendingFit.current;
+    pendingFit.current = null;
+    const { width, height } = areaSize();
+    setView(fitView(circuit, blockMap, width, height));
+  }, [blockMap, canvas]);
+
+  const refreshProjectList = () => setProjectList(listProjects());
+
+  const updateSession = (next: SessionMeta) => {
+    setSession(next);
+    saveSession(next);
+  };
+
+  const applyWorkspace = (next: Workspace, nextSession: SessionMeta) => {
+    dispatch({ type: "replaceWorkspace", workspace: next });
+    updateSession(nextSession);
+    setSelection(new Set());
+    // Fit after the next render so node geometry uses the new block library.
+    pendingFit.current = next.canvas;
+  };
+
+  const persistProject = (name: string, asNew: boolean) => {
+    const id = asNew || !session.projectId ? uid("p") : session.projectId;
+    const doc = projectFromWorkspace(workspace, { id, name });
+    if (!saveProjectToLibrary(doc)) {
+      toast.error("Could not save the project", {
+        description: "This browser refused to store more data.",
+      });
+      return;
+    }
+    updateSession({ projectId: id, projectName: doc.name, savedToLibrary: true });
+    setSaveProjectOpen(false);
+    refreshProjectList();
+    toast.success(`Saved “${doc.name}”`);
+  };
+
+  const openLibraryProject = (id: string) => {
+    const doc = loadProjectDocument(id);
+    if (!doc) {
+      toast.error("That project could not be opened");
+      refreshProjectList();
+      return;
+    }
+    applyWorkspace(workspaceFromProject(doc), {
+      projectId: doc.id,
+      projectName: doc.name,
+      savedToLibrary: true,
+    });
+    setOpenProjectOpen(false);
+    toast.success(`Opened “${doc.name}”`);
+  };
+
+  const deleteLibraryProject = (id: string) => {
+    const name = projectList.find((p) => p.id === id)?.name ?? "Project";
+    if (!deleteProjectFromLibrary(id)) {
+      toast.error("Could not delete the project");
+      return;
+    }
+    if (session.projectId === id) {
+      updateSession({ ...session, projectId: null, savedToLibrary: false });
+    }
+    refreshProjectList();
+    toast(`${name} deleted`);
+  };
+
+  const startNewProject = () => {
+    applyWorkspace(newBlankWorkspace(true), {
+      projectId: null,
+      projectName: "Untitled",
+      savedToLibrary: false,
+    });
+    toast("New project");
+  };
+
+  const exportProject = () => {
+    const id = session.projectId ?? uid("p");
+    const doc = projectFromWorkspace(workspace, { id, name: session.projectName });
+    downloadProjectFile(doc);
+    toast.success("Project file downloaded");
+  };
+
+  const importProjectFile = async (file: File) => {
+    try {
+      const doc = await readProjectFile(file);
+      // Fresh id so an import never silently overwrites a library entry.
+      const imported = { ...doc, id: uid("p"), updatedAt: new Date().toISOString() };
+      applyWorkspace(workspaceFromProject(imported), {
+        projectId: imported.id,
+        projectName: imported.name,
+        savedToLibrary: false,
+      });
+      toast.success(`Loaded “${imported.name}”`, {
+        description: "Use Save project if you want it in your library.",
+      });
+    } catch (error) {
+      toast.error("Could not open that file", {
+        description: error instanceof Error ? error.message : "It is not a valid SimLogic project.",
+      });
+    }
+  };
+
+  const filePicker = useProjectFilePicker((file) => {
+    void importProjectFile(file);
+  });
 
   const zoomBy = (factor: number) => {
     const { width, height } = areaSize();
@@ -404,7 +542,7 @@ export default function Workbench() {
   );
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
-    if (saveOpen || helpOpen) return;
+    if (saveOpen || helpOpen || saveProjectOpen || openProjectOpen) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -441,17 +579,23 @@ export default function Workbench() {
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b bg-card/60 px-2 sm:px-3">
-        <Image
-          src="/icons/icon-192.png"
+        {/* Plain img so the logo respects the GitHub Pages base path. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={assetPath("/icons/icon-192.png")}
           alt=""
           width={28}
           height={28}
-          unoptimized
-          className="rounded-md"
+          className="size-7 rounded-md"
         />
-        <h1 className="font-semibold tracking-tight max-sm:sr-only">SimLogic</h1>
+        <div className="min-w-0">
+          <h1 className="truncate font-semibold tracking-tight max-sm:sr-only">SimLogic</h1>
+          <p className="truncate text-[0.7rem] text-muted-foreground max-sm:max-w-28">
+            {editingBlock ? `Editing ${editingBlock.name}` : session.projectName}
+          </p>
+        </div>
         {editingBlock && (
-          <span className="flex min-w-0 items-center gap-1.5 rounded-full border bg-muted/60 py-0.5 pr-2.5 pl-2 text-xs">
+          <span className="hidden min-w-0 items-center gap-1.5 rounded-full border bg-muted/60 py-0.5 pr-2.5 pl-2 text-xs sm:flex">
             <span
               className="size-2 shrink-0 rounded-full"
               style={{ backgroundColor: editingBlock.color }}
@@ -484,7 +628,52 @@ export default function Workbench() {
             >
               <Menu />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem onClick={startNewProject}>
+                <Plus />
+                New project
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  if (session.savedToLibrary && session.projectName.trim()) {
+                    persistProject(session.projectName, false);
+                    return;
+                  }
+                  setSaveProjectMode("save");
+                  setSaveProjectOpen(true);
+                }}
+              >
+                <Save />
+                Save project
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  setSaveProjectMode("save-as");
+                  setSaveProjectOpen(true);
+                }}
+              >
+                <Save />
+                Save project as…
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  refreshProjectList();
+                  setOpenProjectOpen(true);
+                }}
+              >
+                <FolderOpen />
+                Open project…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={exportProject}>
+                <FileDown />
+                Download project file
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => filePicker.open()}>
+                <FileUp />
+                Open project file…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 disabled={isEmpty}
                 onClick={() => {
@@ -507,6 +696,7 @@ export default function Workbench() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          {filePicker.input}
 
           {editingBlock && (
             <Button variant="ghost" onClick={cancelEdit}>
@@ -665,6 +855,21 @@ export default function Workbench() {
         outputCount={canvas.nodes.filter((n) => n.kind === "output").length}
         takenNames={takenNames}
         onSave={saveBlock}
+      />
+      <SaveProjectDialog
+        open={saveProjectOpen}
+        onOpenChange={setSaveProjectOpen}
+        initialName={session.projectName}
+        mode={saveProjectMode}
+        onSave={(name) => persistProject(name, saveProjectMode === "save-as")}
+      />
+      <OpenProjectDialog
+        open={openProjectOpen}
+        onOpenChange={setOpenProjectOpen}
+        projects={projectList}
+        currentId={session.projectId}
+        onOpen={openLibraryProject}
+        onDelete={deleteLibraryProject}
       />
       <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
     </div>
