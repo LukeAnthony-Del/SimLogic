@@ -232,8 +232,12 @@ export function Canvas({
         onSelectionChange(next);
         return;
       }
-      const moving = selection.has(nodeId) ? selection : new Set([nodeId]);
-      if (moving !== selection) onSelectionChange(moving);
+      let moving = selection;
+      if (!selection.has(nodeId)) {
+        const only = new Set([nodeId]);
+        moving = only;
+        onSelectionChange(only);
+      }
       const origin = new Map<string, { x: number; y: number }>();
       let toggleId: string | null = null;
       for (const n of circuit.nodes) {
