@@ -1,6 +1,7 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import { useEffect, useState } from "react";
+import Workbench from "./workbench";
 
 function LoadingScreen() {
   return (
@@ -16,12 +17,14 @@ function LoadingScreen() {
   );
 }
 
-// The workbench reads saved circuits from this device, so it only renders in the browser.
-const Workbench = dynamic(() => import("./workbench"), {
-  ssr: false,
-  loading: () => <LoadingScreen />,
-});
-
+/**
+ * The workbench reads localStorage, so it must wait until the browser has
+ * mounted. Rendering a static shell first also keeps the first paint fast.
+ */
 export function AppLoader() {
-  return <Workbench />;
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    setReady(true);
+  }, []);
+  return ready ? <Workbench /> : <LoadingScreen />;
 }
