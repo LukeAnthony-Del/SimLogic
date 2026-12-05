@@ -1,5 +1,11 @@
 import { memo } from "react";
-import type { NodeGeom, PartKind, PinDir } from "@/lib/circuit";
+import {
+  pinWidth,
+  type NodeGeom,
+  type PartKind,
+  type PinDir,
+  type WirePoint,
+} from "@/lib/circuit";
 
 export const COLORS = {
   on: "#4ade80",
@@ -24,11 +30,31 @@ export interface WireEnd {
   dir?: PinDir;
 }
 
+/** Bezier between two ends with no waypoints. */
 export function wirePath(a: WireEnd, b: WireEnd): string {
   const reach = Math.max(24, Math.min(140, Math.hypot(b.x - a.x, b.y - a.y) * 0.5));
   const [ax, ay] = a.dir ? DIRECTION[a.dir] : [0, 0];
   const [bx, by] = b.dir ? DIRECTION[b.dir] : [0, 0];
   return `M${a.x} ${a.y} C${a.x + ax * reach} ${a.y + ay * reach} ${b.x + bx * reach} ${b.y + by * reach} ${b.x} ${b.y}`;
+}
+
+/** Polyline through optional waypoints so a drag can follow the cursor. */
+export function wirePathThrough(a: WireEnd, b: WireEnd, points?: WirePoint[]): string {
+  if (!points || points.length === 0) return wirePath(a, b);
+  const parts = [`M${a.x} ${a.y}`];
+  for (const p of points) parts.push(`L${p.x} ${p.y}`);
+  parts.push(`L${b.x} ${b.y}`);
+  return parts.join(" ");
+}
+
+export function strokeForWidth(width: number, on: boolean): number {
+  const base = on ? 3 : 2.5;
+  if (width <= 1) return base;
+  return Math.min(14, base + (width - 1) * 1.6);
+}
+
+export interface SegOverlay {
+  values: string;
 }
 
 export interface NodeShapeProps {
@@ -44,10 +70,16 @@ export interface NodeShapeProps {
   highlightPin?: string;
   /** Set on the canvas so pointer events can find the node and its pins. */
   nodeId?: string;
+  /** Bit states for bus inputs, used to light each switch box. */
+  bitValues?: boolean[];
+  /** Seven-segment overlays drawn on a block face. */
+  segOverlays?: SegOverlay[];
+  /** When set, the block face shows a scaled view of its internals instead of a name plate. */
+  inspectContent?: React.ReactNode;
 }
 
 /** Classic a–g segment polygons, in pin order, drawn inside a 48×80 digit cell. */
-const SEG_PATHS = [
+export const SEG_PATHS = [
   "M8 6 H40 L44 10 L40 14 H8 L4 10 Z", // a
   "M42 12 L46 16 V36 L42 40 L38 36 V16 Z", // b
   "M42 44 L46 48 V68 L42 72 L38 68 V48 Z", // c
@@ -59,6 +91,38 @@ const SEG_PATHS = [
 
 const SEG_ON = "#f87171";
 const SEG_OFF = "#2a1216";
+
+export function SevenSegDigit({
+  values,
+  x = 0,
+  y = 0,
+  scale = 1,
+}: {
+  values: string;
+  x?: number;
+  y?: number;
+  scale?: number;
+}) {
+  return (
+    <g transform={`translate(${x}, ${y}) scale(${scale})`}>
+      <rect width={48} height={80} rx={4} fill="#0a0608" stroke="#1f1216" strokeWidth={1} />
+      <g transform="translate(0, 0)">
+        {SEG_PATHS.map((d, i) => {
+          const on = values[i] === "1";
+          return (
+            <path
+              key={i}
+              d={d}
+              fill={on ? SEG_ON : SEG_OFF}
+              opacity={on ? 1 : 0.85}
+              style={on ? { filter: "drop-shadow(0 0 3px rgba(248,113,113,0.55))" } : undefined}
+            />
+          );
+        })}
+      </g>
+    </g>
+  );
+}
 
 function SevenSegBody({
   w,
@@ -89,30 +153,112 @@ function SevenSegBody({
           {"abcdefg"[i]}
         </text>
       ))}
-      <rect
-        x={digitX - 6}
-        y={digitY - 6}
-        width={60}
-        height={92}
-        rx={6}
-        fill="#0a0608"
-        stroke="#1f1216"
-        strokeWidth={1}
-      />
-      <g transform={`translate(${digitX}, ${digitY})`}>
-        {SEG_PATHS.map((d, i) => {
-          const on = pinValues[i] === "1";
-          return (
-            <path
-              key={i}
-              d={d}
-              fill={on ? SEG_ON : SEG_OFF}
-              opacity={on ? 1 : 0.85}
-              style={on ? { filter: "drop-shadow(0 0 3px rgba(248,113,113,0.55))" } : undefined}
+      <SevenSegDigit values={pinValues} x={digitX} y={digitY} />
+    </>
+  );
+}
+
+function BusBody({
+  w,
+  h,
+  bits,
+  bitValues,
+  nodeId,
+}: {
+  w: number;
+  h: number;
+  bits: number;
+  bitValues?: boolean[];
+  nodeId?: string;
+}) {
+  const box = 18;
+  const gap = 4;
+  const padX = 10;
+  const padY = (h - box) / 2;
+  return (
+    <>
+      <rect width={w} height={h} rx={10} fill={COLORS.body} stroke={COLORS.stroke} strokeWidth={1.5} />
+      {Array.from({ length: bits }, (_, i) => {
+        const on = !!bitValues?.[i];
+        const x = padX + i * (box + gap);
+        return (
+          <g key={i}>
+            <rect
+              x={x}
+              y={padY}
+              width={box}
+              height={box}
+              rx={4}
+              fill={on ? COLORS.on : "#1e293b"}
+              stroke={on ? "#bbf7d0" : "#64748b"}
+              strokeWidth={1.25}
+              className="cursor-pointer"
+              data-bus-node={nodeId}
+              data-bus-bit={i}
             />
-          );
-        })}
-      </g>
+            <text
+              x={x + box / 2}
+              y={padY + box / 2}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fontSize={9}
+              fontWeight={700}
+              fill={on ? "#052e16" : "#94a3b8"}
+              pointerEvents="none"
+            >
+              {i}
+            </text>
+          </g>
+        );
+      })}
+      <text x={w - 10} y={h / 2} textAnchor="end" dominantBaseline="central" fontSize={10} fill="#64748b">
+        ×{bits}
+      </text>
+    </>
+  );
+}
+
+function AdapterBody({
+  w,
+  h,
+  title,
+  pins,
+}: {
+  w: number;
+  h: number;
+  title: string;
+  pins: NodeGeom["pins"];
+}) {
+  return (
+    <>
+      <rect width={w} height={h} rx={10} fill={COLORS.body} stroke={COLORS.stroke} strokeWidth={1.5} />
+      <text
+        x={w / 2}
+        y={h / 2}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={13}
+        fontWeight={700}
+        fill="#e2e8f0"
+      >
+        {title}
+      </text>
+      {pins.map(
+        (p) =>
+          p.label && (
+            <text
+              key={p.id}
+              x={p.io === "in" ? 8 : w - 8}
+              y={p.y}
+              textAnchor={p.io === "in" ? "start" : "end"}
+              dominantBaseline="central"
+              fontSize={9}
+              fill={COLORS.text}
+            >
+              {p.label}
+            </text>
+          ),
+      )}
     </>
   );
 }
@@ -165,6 +311,9 @@ function NodeShapeImpl({
   selected,
   highlightPin,
   nodeId,
+  bitValues,
+  segOverlays,
+  inspectContent,
 }: NodeShapeProps) {
   const { w, h, pins } = geom;
   const lit = pinValues[0] === "1";
@@ -226,9 +375,31 @@ function NodeShapeImpl({
       body = <TransistorBody kind={kind} pinValues={pinValues} />;
       break;
     case "sevenseg":
+      body = <SevenSegBody w={w} h={h} pinValues={pinValues} pinYs={pins.map((p) => p.y)} />;
+      break;
+    case "bus4":
+    case "bus8":
       body = (
-        <SevenSegBody w={w} h={h} pinValues={pinValues} pinYs={pins.map((p) => p.y)} />
+        <BusBody
+          w={w}
+          h={h}
+          bits={kind === "bus4" ? 4 : 8}
+          bitValues={bitValues}
+          nodeId={nodeId}
+        />
       );
+      break;
+    case "adapt4_1":
+      body = <AdapterBody w={w} h={h} title="4→1" pins={pins} />;
+      break;
+    case "adapt1_4":
+      body = <AdapterBody w={w} h={h} title="1→4" pins={pins} />;
+      break;
+    case "adapt8_4":
+      body = <AdapterBody w={w} h={h} title="8→4" pins={pins} />;
+      break;
+    case "adapt4_8":
+      body = <AdapterBody w={w} h={h} title="4→8" pins={pins} />;
       break;
     case "block": {
       const missing = blockName === undefined;
@@ -238,6 +409,8 @@ function NodeShapeImpl({
       const labelWidth = (list: typeof pins) =>
         Math.max(0, ...list.map((p) => p.label.length)) * 5.6;
       const nameX = w / 2 + (labelWidth(inputs) - labelWidth(outputs)) / 2;
+      const overlays = segOverlays ?? [];
+      const showInspect = !!inspectContent;
       body = (
         <>
           <rect width={w} height={h} rx={8} fill={COLORS.body} />
@@ -246,22 +419,54 @@ function NodeShapeImpl({
             height={h}
             rx={8}
             fill={color}
-            fillOpacity={0.28}
+            fillOpacity={showInspect ? 0.12 : 0.28}
             stroke={color}
             strokeWidth={1.5}
             strokeDasharray={missing ? "5 4" : undefined}
           />
-          <text
-            x={nameX}
-            y={h / 2}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={13}
-            fontWeight={600}
-            fill="#f8fafc"
-          >
-            {missing ? "Missing" : blockName}
-          </text>
+          {showInspect ? (
+            <g>
+              <clipPath id={nodeId ? `inspect-${nodeId}` : undefined}>
+                <rect width={w} height={h} rx={8} />
+              </clipPath>
+              <g clipPath={nodeId ? `url(#inspect-${nodeId})` : undefined}>{inspectContent}</g>
+              <text
+                x={10}
+                y={14}
+                fontSize={10}
+                fontWeight={600}
+                fill="#f8fafc"
+                opacity={0.85}
+              >
+                {blockName}
+              </text>
+            </g>
+          ) : (
+            <>
+              <text
+                x={nameX}
+                y={overlays.length ? 18 : h / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={13}
+                fontWeight={600}
+                fill="#f8fafc"
+              >
+                {missing ? "Missing" : blockName}
+              </text>
+              {overlays.length > 0 && (
+                <g
+                  transform={`translate(${w / 2 - (overlays.length * 52 - 4) / 2}, ${
+                    h / 2 - 36
+                  })`}
+                >
+                  {overlays.map((seg, i) => (
+                    <SevenSegDigit key={i} values={seg.values} x={i * 52} scale={0.9} />
+                  ))}
+                </g>
+              )}
+            </>
+          )}
           {pins.map(
             (p) =>
               p.label && (
@@ -284,6 +489,9 @@ function NodeShapeImpl({
     }
   }
 
+  const grabClass =
+    kind === "input" || kind === "bus4" || kind === "bus8" ? "cursor-pointer" : "cursor-grab";
+
   return (
     <g data-node={nodeId} className="font-mono">
       {selected && (
@@ -298,22 +506,37 @@ function NodeShapeImpl({
           strokeWidth={1.5}
         />
       )}
-      <g className={kind === "input" ? "cursor-pointer" : "cursor-grab"}>{body}</g>
+      <g className={grabClass}>{body}</g>
       {pins.map((p, i) => {
         const high = pinValues[i] === "1";
+        const width = pinWidth(p);
+        const r = width > 1 ? 5.5 : 4.5;
         return (
           <g key={p.id}>
             {highlightPin === p.id && (
               <circle cx={p.x} cy={p.y} r={9} fill={COLORS.select} fillOpacity={0.25} stroke={COLORS.select} />
             )}
-            <circle
-              cx={p.x}
-              cy={p.y}
-              r={4.5}
-              fill={high ? COLORS.on : "#0b1018"}
-              stroke={high ? COLORS.on : "#7c8aa0"}
-              strokeWidth={1.5}
-            />
+            {width > 1 ? (
+              <rect
+                x={p.x - r}
+                y={p.y - r - 2}
+                width={r * 2}
+                height={r * 2 + 4}
+                rx={3}
+                fill={high ? COLORS.on : "#0b1018"}
+                stroke={high ? COLORS.on : "#7c8aa0"}
+                strokeWidth={1.5}
+              />
+            ) : (
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={r}
+                fill={high ? COLORS.on : "#0b1018"}
+                stroke={high ? COLORS.on : "#7c8aa0"}
+                strokeWidth={1.5}
+              />
+            )}
             {nodeId && (
               <circle
                 cx={p.x}
@@ -324,6 +547,7 @@ function NodeShapeImpl({
                 data-pin-node={nodeId}
                 data-pin-id={p.id}
                 data-pin-io={p.io}
+                data-pin-width={width}
               >
                 {p.label && <title>{p.label}</title>}
               </circle>

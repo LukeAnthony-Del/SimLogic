@@ -82,7 +82,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 
     case "saveBlock": {
       const circuit: Circuit = {
-        nodes: state.canvas.nodes.map((n) => (n.kind === "input" && n.on ? { ...n, on: false } : n)),
+        nodes: state.canvas.nodes.map((n) => {
+          if (n.kind === "input" && n.on) return { ...n, on: false };
+          if ((n.kind === "bus4" || n.kind === "bus8") && n.bits?.some(Boolean)) {
+            return { ...n, bits: n.bits.map(() => false) };
+          }
+          return n;
+        }),
         wires: state.canvas.wires,
       };
       const editingId = state.editingBlockId;
@@ -167,7 +173,21 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 const STORAGE_KEY = "simlogic.workspace.v1";
 const CORRUPT_KEY = "simlogic.workspace.corrupt";
 
-const KINDS = new Set(["input", "output", "power", "nmos", "pmos", "sevenseg", "block"]);
+const KINDS = new Set([
+  "input",
+  "output",
+  "power",
+  "nmos",
+  "pmos",
+  "sevenseg",
+  "bus4",
+  "bus8",
+  "adapt4_1",
+  "adapt1_4",
+  "adapt8_4",
+  "adapt4_8",
+  "block",
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;

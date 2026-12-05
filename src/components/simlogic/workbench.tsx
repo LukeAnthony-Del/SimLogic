@@ -19,6 +19,7 @@ import {
   FolderOpen,
   Maximize,
   Menu,
+  Microscope,
   Plus,
   Redo2,
   Save,
@@ -45,8 +46,11 @@ import {
   GRID,
   PART_INFO,
   blockDependsOn,
+  busWidth,
   circuitBounds,
   circuitUsesBlock,
+  countTransistors,
+  isBusInput,
   nextLabel,
   nodeGeometry,
   removeFromCircuit,
@@ -79,7 +83,7 @@ import {
   type Workspace,
   type WorkspaceState,
 } from "@/lib/workspace";
-import { Canvas, zoomAt, type View } from "./canvas";
+import { Canvas, MAX_ZOOM, MAX_ZOOM_INSPECT, zoomAt, type View } from "./canvas";
 import { HelpDialog } from "./help-dialog";
 import { NodeShape } from "./node-shape";
 import { Palette, type PaletteItem } from "./palette";
@@ -210,9 +214,14 @@ export default function Workbench() {
   const [openProjectOpen, setOpenProjectOpen] = useState(false);
   const [projectList, setProjectList] = useState<ProjectMeta[]>([]);
   const [session, setSession] = useState<SessionMeta>(() => loadSession());
+  const [inspectMode, setInspectMode] = useState(false);
   const labelEditRecorded = useRef(false);
   const pendingFit = useRef<Circuit | null>(null);
   const { canInstall, install } = usePwa();
+  const transistorCount = useMemo(
+    () => countTransistors(canvas, blockMap),
+    [canvas, blockMap],
+  );
 
   useEffect(() => {
     if (initial.status === "recovered") {
@@ -393,7 +402,8 @@ export default function Workbench() {
 
   const zoomBy = (factor: number) => {
     const { width, height } = areaSize();
-    changeView((v) => zoomAt(v, width / 2, height / 2, v.k * factor));
+    const maxZoom = inspectMode ? MAX_ZOOM_INSPECT : MAX_ZOOM;
+    changeView((v) => zoomAt(v, width / 2, height / 2, v.k * factor, maxZoom));
   };
 
   const changeCanvas = (next: Circuit, record: boolean) => {
@@ -432,6 +442,9 @@ export default function Workbench() {
     if (item.kind === "input") {
       node.label = nextLabel(canvas, "input");
       node.on = false;
+    }
+    if (isBusInput(item.kind)) {
+      node.bits = Array(busWidth(item.kind)).fill(false);
     }
     if (item.kind === "output") node.label = nextLabel(canvas, "output");
     changeCanvas({ ...canvas, nodes: [...canvas.nodes, node] }, true);
@@ -743,6 +756,7 @@ export default function Workbench() {
               onSelectionChange={setSelection}
               onChange={changeCanvas}
               onCheckpoint={() => dispatch({ type: "checkpoint" })}
+              inspectMode={inspectMode}
             />
           )}
 
@@ -812,31 +826,61 @@ export default function Workbench() {
             </p>
           </div>
 
-          <div className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-xl border bg-popover/95 p-0.5 shadow-lg">
-            <IconButton label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>
-              <ZoomOut />
-            </IconButton>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    className="w-13 px-0 font-mono text-xs tabular-nums"
-                    aria-label="Reset zoom to 100%"
-                    onClick={() => zoomBy(1 / (view?.k ?? 1))}
-                  />
+          <div className="absolute right-3 bottom-3 flex flex-col items-end gap-2">
+            {inspectMode && (
+              <div className="rounded-xl border bg-popover/95 px-3 py-2 text-xs shadow-lg">
+                <div className="font-medium text-foreground">Inspect</div>
+                <div className="mt-0.5 text-muted-foreground">
+                  {transistorCount === 1
+                    ? "1 transistor"
+                    : `${transistorCount} transistors`}
+                  {" · zoom into blocks to see inside"}
+                </div>
+              </div>
+            )}
+            <div className="flex items-center gap-0.5 rounded-xl border bg-popover/95 p-0.5 shadow-lg">
+              <IconButton
+                label={
+                  inspectMode
+                    ? "Turn off inspect mode"
+                    : "Inspect: count transistors and zoom into blocks"
                 }
+                onClick={() => {
+                  setInspectMode((on) => {
+                    if (on) {
+                      changeView((v) => ({ ...v, k: Math.min(v.k, MAX_ZOOM) }));
+                    }
+                    return !on;
+                  });
+                }}
               >
-                {Math.round((view?.k ?? 1) * 100)}%
-              </TooltipTrigger>
-              <TooltipContent>Reset zoom</TooltipContent>
-            </Tooltip>
-            <IconButton label="Zoom in" onClick={() => zoomBy(1.25)}>
-              <ZoomIn />
-            </IconButton>
-            <IconButton label="Fit circuit on screen" onClick={() => fitTo(canvas)}>
-              <Maximize />
-            </IconButton>
+                <Microscope className={inspectMode ? "text-sky-400" : undefined} />
+              </IconButton>
+              <IconButton label="Zoom out" onClick={() => zoomBy(1 / 1.25)}>
+                <ZoomOut />
+              </IconButton>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      className="w-13 px-0 font-mono text-xs tabular-nums"
+                      aria-label="Reset zoom to 100%"
+                      onClick={() => zoomBy(1 / (view?.k ?? 1))}
+                    />
+                  }
+                >
+                  {Math.round((view?.k ?? 1) * 100)}%
+                </TooltipTrigger>
+                <TooltipContent>Reset zoom</TooltipContent>
+              </Tooltip>
+              <IconButton label="Zoom in" onClick={() => zoomBy(1.25)}>
+                <ZoomIn />
+              </IconButton>
+              <IconButton label="Fit circuit on screen" onClick={() => fitTo(canvas)}>
+                <Maximize />
+              </IconButton>
+            </div>
           </div>
         </main>
       </div>

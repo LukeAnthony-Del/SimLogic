@@ -5,6 +5,12 @@ export type PartKind =
   | "nmos"
   | "pmos"
   | "sevenseg"
+  | "bus4"
+  | "bus8"
+  | "adapt4_1"
+  | "adapt1_4"
+  | "adapt8_4"
+  | "adapt4_8"
   | "block";
 
 /** Segment pins of a seven-segment display, in standard a–g order. */
@@ -19,8 +25,10 @@ export interface CircuitNode {
   y: number;
   /** Shown beside inputs/outputs, and used as the pin name once saved as a block. */
   label?: string;
-  /** Switch state of an input. */
+  /** Switch state of a 1-bit input. */
   on?: boolean;
+  /** Switch state of each bit on a bus input (bus4 / bus8). */
+  bits?: boolean[];
   /** Which saved block this node is an instance of (kind === "block"). */
   blockId?: string;
 }
@@ -30,11 +38,18 @@ export interface PinRef {
   pin: string;
 }
 
+export interface WirePoint {
+  x: number;
+  y: number;
+}
+
 /** Signals flow one way: from an output pin to an input pin. */
 export interface Wire {
   id: string;
   from: PinRef;
   to: PinRef;
+  /** Optional waypoints so the wire can bend along the path you dragged. */
+  points?: WirePoint[];
 }
 
 export interface Circuit {
@@ -85,6 +100,30 @@ export const PART_INFO: Record<
     name: "7-segment",
     hint: "Lights segments a–g from seven input pins.",
   },
+  bus4: {
+    name: "Bus ×4",
+    hint: "Four switches on one thick 4-bit wire.",
+  },
+  bus8: {
+    name: "Bus ×8",
+    hint: "Eight switches on one thick 8-bit wire.",
+  },
+  adapt4_1: {
+    name: "4→1",
+    hint: "Splits a 4-bit bus into four single wires.",
+  },
+  adapt1_4: {
+    name: "1→4",
+    hint: "Joins four single wires into a 4-bit bus.",
+  },
+  adapt8_4: {
+    name: "8→4",
+    hint: "Splits an 8-bit bus into two 4-bit buses (lo / hi).",
+  },
+  adapt4_8: {
+    name: "4→8",
+    hint: "Joins two 4-bit buses (lo / hi) into an 8-bit bus.",
+  },
 };
 
 let idCounter = 0;
@@ -109,6 +148,8 @@ export interface PinGeom {
   x: number;
   y: number;
   dir: PinDir;
+  /** Parallel bits on this pin (1 for ordinary wires). */
+  width?: number;
 }
 
 export interface NodeGeom {
@@ -117,8 +158,48 @@ export interface NodeGeom {
   pins: PinGeom[];
 }
 
+export function pinWidth(pin: Pick<PinGeom, "width"> | undefined): number {
+  return pin?.width && pin.width > 1 ? pin.width : 1;
+}
+
+export function busWidth(kind: PartKind): number {
+  if (kind === "bus4") return 4;
+  if (kind === "bus8") return 8;
+  return 0;
+}
+
+export function isBusInput(kind: PartKind): boolean {
+  return kind === "bus4" || kind === "bus8";
+}
+
+export function isSwitchInput(kind: PartKind): boolean {
+  return kind === "input" || isBusInput(kind);
+}
+
 const SEVEN_SEG_H = SEVEN_SEG_PINS.length * GRID + GRID;
 const SEVEN_SEG_W = 100;
+
+function busGeometry(bits: number): NodeGeom {
+  const box = 18;
+  const gap = 4;
+  const padX = 10;
+  const padY = 10;
+  const w = padX * 2 + bits * box + (bits - 1) * gap + 16;
+  const h = Math.max(GRID * 2, padY * 2 + box);
+  return {
+    w: Math.ceil(w / GRID) * GRID,
+    h: Math.ceil(h / GRID) * GRID,
+    pins: [{ id: "out", label: "", io: "out", x: Math.ceil(w / GRID) * GRID, y: GRID, dir: "right", width: bits }],
+  };
+}
+
+function adaptGeometry(
+  pins: PinGeom[],
+  w: number,
+  h: number,
+): NodeGeom {
+  return { w, h, pins };
+}
 
 const SIMPLE_GEOMETRY: Record<Exclude<PartKind, "block">, NodeGeom> = {
   input: {
@@ -166,6 +247,48 @@ const SIMPLE_GEOMETRY: Record<Exclude<PartKind, "block">, NodeGeom> = {
       dir: "left" as const,
     })),
   },
+  bus4: busGeometry(4),
+  bus8: busGeometry(8),
+  adapt4_1: adaptGeometry(
+    [
+      { id: "in", label: "4", io: "in", x: 0, y: 50, dir: "left", width: 4 },
+      { id: "0", label: "0", io: "out", x: 80, y: 20, dir: "right" },
+      { id: "1", label: "1", io: "out", x: 80, y: 40, dir: "right" },
+      { id: "2", label: "2", io: "out", x: 80, y: 60, dir: "right" },
+      { id: "3", label: "3", io: "out", x: 80, y: 80, dir: "right" },
+    ],
+    80,
+    100,
+  ),
+  adapt1_4: adaptGeometry(
+    [
+      { id: "0", label: "0", io: "in", x: 0, y: 20, dir: "left" },
+      { id: "1", label: "1", io: "in", x: 0, y: 40, dir: "left" },
+      { id: "2", label: "2", io: "in", x: 0, y: 60, dir: "left" },
+      { id: "3", label: "3", io: "in", x: 0, y: 80, dir: "left" },
+      { id: "out", label: "4", io: "out", x: 80, y: 50, dir: "right", width: 4 },
+    ],
+    80,
+    100,
+  ),
+  adapt8_4: adaptGeometry(
+    [
+      { id: "in", label: "8", io: "in", x: 0, y: 40, dir: "left", width: 8 },
+      { id: "lo", label: "lo", io: "out", x: 100, y: 20, dir: "right", width: 4 },
+      { id: "hi", label: "hi", io: "out", x: 100, y: 60, dir: "right", width: 4 },
+    ],
+    100,
+    80,
+  ),
+  adapt4_8: adaptGeometry(
+    [
+      { id: "lo", label: "lo", io: "in", x: 0, y: 20, dir: "left", width: 4 },
+      { id: "hi", label: "hi", io: "in", x: 0, y: 60, dir: "left", width: 4 },
+      { id: "out", label: "8", io: "out", x: 100, y: 40, dir: "right", width: 8 },
+    ],
+    100,
+    80,
+  ),
 };
 
 const MISSING_BLOCK_GEOMETRY: NodeGeom = { w: 80, h: 40, pins: [] };
@@ -179,7 +302,7 @@ export function blockInterface(def: BlockDef): {
   inputs: CircuitNode[];
   outputs: CircuitNode[];
 } {
-  const inputs = def.circuit.nodes.filter((n) => n.kind === "input").sort(byPosition);
+  const inputs = def.circuit.nodes.filter((n) => isSwitchInput(n.kind)).sort(byPosition);
   const outputs = def.circuit.nodes.filter((n) => n.kind === "output").sort(byPosition);
   return { inputs, outputs };
 }
@@ -195,24 +318,29 @@ function blockGeometry(def: BlockDef): NodeGeom {
 
   const { inputs, outputs } = blockInterface(def);
   const rows = Math.max(inputs.length, outputs.length, 1);
-  const h = rows * GRID + GRID;
+  // Leave room for seven-segment overlays on the face of the block.
+  const displays = def.circuit.nodes.filter((n) => n.kind === "sevenseg").length;
+  const h = Math.max(rows * GRID + GRID, displays > 0 ? 120 : 0);
 
   const labelWidth = (nodes: CircuitNode[]) => {
     const longest = Math.max(0, ...nodes.map((n) => (n.label ?? "").length));
     return longest === 0 ? 0 : longest * PIN_LABEL_CHAR_W + 8;
   };
-  const inner = def.name.length * NAME_CHAR_W + labelWidth(inputs) + labelWidth(outputs) + 28;
+  const displayExtra = displays > 0 ? displays * 56 + 12 : 0;
+  const inner =
+    def.name.length * NAME_CHAR_W + labelWidth(inputs) + labelWidth(outputs) + 28 + displayExtra;
   const w = Math.max(80, Math.ceil(inner / GRID) * GRID);
 
   const column = (nodes: CircuitNode[], io: "in" | "out"): PinGeom[] => {
     const start = (h - (nodes.length - 1) * GRID) / 2;
     return nodes.map((n, i) => ({
       id: n.id,
-      label: n.label ?? "",
+      label: n.label ?? (isBusInput(n.kind) ? `×${busWidth(n.kind)}` : ""),
       io,
       x: io === "in" ? 0 : w,
       y: start + i * GRID,
-      dir: io === "in" ? "left" : "right",
+      dir: (io === "in" ? "left" : "right") as PinDir,
+      width: busWidth(n.kind) || 1,
     }));
   };
 
@@ -246,7 +374,12 @@ export function pruneWires(circuit: Circuit, blocks: BlockMap): Circuit {
     const node = nodes.get(ref.node);
     return !!node && findPin(node, ref.pin, blocks)?.io === io;
   };
-  const wires = circuit.wires.filter((w) => valid(w.from, "out") && valid(w.to, "in"));
+  const wires = circuit.wires.filter((w) => {
+    if (!valid(w.from, "out") || !valid(w.to, "in")) return false;
+    const a = findPin(nodes.get(w.from.node)!, w.from.pin, blocks);
+    const b = findPin(nodes.get(w.to.node)!, w.to.pin, blocks);
+    return pinWidth(a) === pinWidth(b);
+  });
   return wires.length === circuit.wires.length ? circuit : { ...circuit, wires };
 }
 
@@ -313,6 +446,31 @@ export function circuitBounds(
     maxY = Math.max(maxY, n.y + g.h);
   }
   return { minX, minY, maxX, maxY };
+}
+
+/** Counts every transistor reachable by expanding blocks. */
+export function countTransistors(
+  circuit: Circuit,
+  blocks: BlockMap,
+  stack: string[] = [],
+): number {
+  let total = 0;
+  for (const node of circuit.nodes) {
+    if (node.kind === "nmos" || node.kind === "pmos") {
+      total += 1;
+      continue;
+    }
+    if (node.kind !== "block" || !node.blockId) continue;
+    const def = blocks.get(node.blockId);
+    if (!def || stack.includes(def.id)) continue;
+    total += countTransistors(def.circuit, blocks, [...stack, def.id]);
+  }
+  return total;
+}
+
+/** Seven-segment displays sitting inside a block definition. */
+export function blockSevenSegs(def: BlockDef): CircuitNode[] {
+  return def.circuit.nodes.filter((n) => n.kind === "sevenseg");
 }
 
 /** A tiny NOT gate, shown on first launch so there is something to click. */

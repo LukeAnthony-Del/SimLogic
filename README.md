@@ -24,7 +24,10 @@ SimLogic is an installable (PWA) digital logic simulator. You wire switches and 
 | Power | Always on |
 | Transistor | Passes In to Out while Gate is on |
 | Inverting transistor | Passes In to Out while Gate is off |
-| 7-segment | Seven input pins (a–g) light the matching segments |
+| 7-segment | Seven input pins (a–g) light the matching segments (also show on block faces) |
+| Bus ×4 / ×8 | Multi-bit switches on one thick bus wire |
+| 4→1 / 1→4 | Split or join a 4-bit bus and four single wires |
+| 8→4 / 4→8 | Split or join an 8-bit bus and two 4-bit buses |
 
 Several wires into one pin act as OR. That is enough to build anything: Power into an inverting transistor is NOT, two transistors in a row are AND, and so on.
 

@@ -1,4 +1,12 @@
-import { SEVEN_SEG_PINS, type BlockMap, type Circuit, type CircuitNode, type PinRef } from "./circuit";
+import {
+  SEVEN_SEG_PINS,
+  busWidth,
+  isBusInput,
+  type BlockMap,
+  type Circuit,
+  type CircuitNode,
+  type PinRef,
+} from "./circuit";
 
 /**
  * The simulator flattens the canvas (expanding saved blocks all the way down)
@@ -11,6 +19,7 @@ import { SEVEN_SEG_PINS, type BlockMap, type Circuit, type CircuitNode, type Pin
  *   PMOS    in AND NOT gate
  *
  * Several wires into the same pin are OR-ed together.
+ * Multi-bit (bus) pins are stored as one signal per bit under keys like `node:pin:bit`.
  */
 const SWITCH = 0;
 const CONST = 1;
@@ -28,12 +37,14 @@ export interface Compiled {
   keys: string[];
   /** Evaluation order: dependencies first wherever there is no feedback loop. */
   order: number[];
-  /** Top-level output pins, keyed `node:pin`. */
+  /** Top-level output pins, keyed `node:pin` (bit 0) or `node:pin:bit`. */
   outPins: Map<string, number>;
-  /** Top-level input pins, keyed `node:pin`, with the signals wired into them. */
+  /** Top-level input pins, keyed `node:pin` (bit 0) or `node:pin:bit`. */
   inPins: Map<string, number[]>;
-  /** Top-level input switches by node id. */
+  /** Top-level input switches by id (`nodeId` or `nodeId:bit`). */
   switches: Map<string, number>;
+  /** Index of every signal by its stable key (for nested reads / inspect). */
+  keyIndex: Map<string, number>;
 }
 
 interface Instance {
@@ -41,9 +52,14 @@ interface Instance {
   circuit: Circuit;
   signals: Map<string, number>;
   children: Map<string, Instance>;
+  path: string;
 }
 
 const MAX_DEPTH = 64;
+
+function bitKey(nodeId: string, pin: string, bit: number): string {
+  return bit === 0 ? `${nodeId}:${pin}` : `${nodeId}:${pin}:${bit}`;
+}
 
 export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
   const kinds: number[] = [];
@@ -59,6 +75,20 @@ export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
     return kinds.length - 1;
   };
 
+  const allocateBits = (
+    inst: Instance,
+    nodeId: string,
+    pin: string,
+    width: number,
+    kind: number,
+    pathKey: string,
+  ) => {
+    for (let bit = 0; bit < width; bit++) {
+      const sig = add(kind, width === 1 ? pathKey : `${pathKey}/${bit}`);
+      inst.signals.set(bitKey(nodeId, pin, bit), sig);
+    }
+  };
+
   const allocate = (c: Circuit, path: string, stack: string[]): Instance => {
     const top = stack.length === 0;
     const inst: Instance = {
@@ -66,33 +96,78 @@ export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
       circuit: c,
       signals: new Map(),
       children: new Map(),
+      path,
     };
     for (const node of c.nodes) {
       const key = path + node.id;
       switch (node.kind) {
         case "input":
-          inst.signals.set(node.id, add(top ? SWITCH : BUFFER, key));
+          inst.signals.set(bitKey(node.id, "out", 0), add(top ? SWITCH : BUFFER, key));
           break;
+        case "bus4":
+        case "bus8": {
+          const width = busWidth(node.kind);
+          allocateBits(inst, node.id, "out", width, top ? SWITCH : BUFFER, key);
+          break;
+        }
         case "output":
-          inst.signals.set(node.id, add(BUFFER, key));
+          inst.signals.set(bitKey(node.id, "in", 0), add(BUFFER, key));
+          // Keep legacy single-id lookup used by older call sites.
+          inst.signals.set(node.id, inst.signals.get(bitKey(node.id, "in", 0))!);
           break;
         case "power":
-          inst.signals.set(node.id, add(CONST, key));
+          inst.signals.set(bitKey(node.id, "out", 0), add(CONST, key));
+          inst.signals.set(node.id, inst.signals.get(bitKey(node.id, "out", 0))!);
           break;
-        case "nmos":
-          inst.signals.set(node.id, add(NMOS, key));
+        case "nmos": {
+          const sig = add(NMOS, key);
+          inst.signals.set(node.id, sig);
+          inst.signals.set(bitKey(node.id, "out", 0), sig);
           break;
-        case "pmos":
-          inst.signals.set(node.id, add(PMOS, key));
+        }
+        case "pmos": {
+          const sig = add(PMOS, key);
+          inst.signals.set(node.id, sig);
+          inst.signals.set(bitKey(node.id, "out", 0), sig);
           break;
+        }
         case "sevenseg":
           for (const pin of SEVEN_SEG_PINS) {
-            inst.signals.set(`${node.id}:${pin}`, add(BUFFER, `${key}/${pin}`));
+            inst.signals.set(bitKey(node.id, pin, 0), add(BUFFER, `${key}/${pin}`));
+          }
+          break;
+        case "adapt4_1":
+          for (let i = 0; i < 4; i++) {
+            const sig = add(BUFFER, `${key}/b${i}`);
+            inst.signals.set(bitKey(node.id, "in", i), sig);
+            inst.signals.set(bitKey(node.id, String(i), 0), sig);
+          }
+          break;
+        case "adapt1_4":
+          for (let i = 0; i < 4; i++) {
+            const sig = add(BUFFER, `${key}/b${i}`);
+            inst.signals.set(bitKey(node.id, String(i), 0), sig);
+            inst.signals.set(bitKey(node.id, "out", i), sig);
+          }
+          break;
+        case "adapt8_4":
+          for (let i = 0; i < 8; i++) {
+            const sig = add(BUFFER, `${key}/b${i}`);
+            inst.signals.set(bitKey(node.id, "in", i), sig);
+            if (i < 4) inst.signals.set(bitKey(node.id, "lo", i), sig);
+            else inst.signals.set(bitKey(node.id, "hi", i - 4), sig);
+          }
+          break;
+        case "adapt4_8":
+          for (let i = 0; i < 8; i++) {
+            const sig = add(BUFFER, `${key}/b${i}`);
+            inst.signals.set(bitKey(node.id, "out", i), sig);
+            if (i < 4) inst.signals.set(bitKey(node.id, "lo", i), sig);
+            else inst.signals.set(bitKey(node.id, "hi", i - 4), sig);
           }
           break;
         case "block": {
           const def = node.blockId ? blocks.get(node.blockId) : undefined;
-          // A block that (through corrupted data) contains itself is left unconnected.
           if (!def || stack.includes(def.id) || stack.length >= MAX_DEPTH) break;
           stack.push(def.id);
           inst.children.set(node.id, allocate(def.circuit, key + "/", stack));
@@ -104,53 +179,143 @@ export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
     return inst;
   };
 
-  const sourceOf = (inst: Instance, ref: PinRef): number | undefined => {
+  const pinWidthOf = (inst: Instance, ref: PinRef): number => {
     const child = inst.children.get(ref.node);
     if (child) {
-      return child.nodes.get(ref.pin)?.kind === "output" ? child.signals.get(ref.pin) : undefined;
+      const inner = child.nodes.get(ref.pin);
+      if (!inner) return 1;
+      if (isBusInput(inner.kind)) return busWidth(inner.kind);
+      return 1;
     }
     const node = inst.nodes.get(ref.node);
-    if (
-      !node ||
-      ref.pin !== "out" ||
-      node.kind === "output" ||
-      node.kind === "sevenseg" ||
-      node.kind === "block"
-    ) {
-      return undefined;
+    if (!node) return 1;
+    switch (node.kind) {
+      case "bus4":
+        return ref.pin === "out" ? 4 : 1;
+      case "bus8":
+        return ref.pin === "out" ? 8 : 1;
+      case "adapt4_1":
+        return ref.pin === "in" ? 4 : 1;
+      case "adapt1_4":
+        return ref.pin === "out" ? 4 : 1;
+      case "adapt8_4":
+        if (ref.pin === "in") return 8;
+        if (ref.pin === "lo" || ref.pin === "hi") return 4;
+        return 1;
+      case "adapt4_8":
+        if (ref.pin === "out") return 8;
+        if (ref.pin === "lo" || ref.pin === "hi") return 4;
+        return 1;
+      default:
+        return 1;
     }
-    return inst.signals.get(node.id);
   };
 
-  const sinkOf = (inst: Instance, ref: PinRef): number[] | undefined => {
+  const sourceBit = (inst: Instance, ref: PinRef, bit: number): number | undefined => {
     const child = inst.children.get(ref.node);
     if (child) {
-      if (child.nodes.get(ref.pin)?.kind !== "input") return undefined;
-      const signal = child.signals.get(ref.pin);
-      return signal === undefined ? undefined : a[signal];
+      const inner = child.nodes.get(ref.pin);
+      if (!inner) return undefined;
+      if (inner.kind === "output") return child.signals.get(bitKey(ref.pin, "in", 0));
+      if (isBusInput(inner.kind)) return child.signals.get(bitKey(ref.pin, "out", bit));
+      if (inner.kind === "input") return child.signals.get(bitKey(ref.pin, "out", 0));
+      return undefined;
+    }
+    const node = inst.nodes.get(ref.node);
+    if (!node) return undefined;
+    switch (node.kind) {
+      case "input":
+      case "power":
+        return ref.pin === "out" && bit === 0 ? inst.signals.get(bitKey(node.id, "out", 0)) : undefined;
+      case "bus4":
+      case "bus8":
+        return ref.pin === "out" ? inst.signals.get(bitKey(node.id, "out", bit)) : undefined;
+      case "nmos":
+      case "pmos":
+        return ref.pin === "out" && bit === 0 ? inst.signals.get(node.id) : undefined;
+      case "adapt4_1":
+        return ["0", "1", "2", "3"].includes(ref.pin) && bit === 0
+          ? inst.signals.get(bitKey(node.id, ref.pin, 0))
+          : undefined;
+      case "adapt1_4":
+        return ref.pin === "out" ? inst.signals.get(bitKey(node.id, "out", bit)) : undefined;
+      case "adapt8_4":
+        if (ref.pin === "lo" || ref.pin === "hi") return inst.signals.get(bitKey(node.id, ref.pin, bit));
+        return undefined;
+      case "adapt4_8":
+        return ref.pin === "out" ? inst.signals.get(bitKey(node.id, "out", bit)) : undefined;
+      default:
+        return undefined;
+    }
+  };
+
+  const sinkBit = (inst: Instance, ref: PinRef, bit: number): number[] | undefined => {
+    const child = inst.children.get(ref.node);
+    if (child) {
+      const inner = child.nodes.get(ref.pin);
+      if (!inner) return undefined;
+      if (inner.kind === "input") {
+        const signal = child.signals.get(bitKey(ref.pin, "out", 0));
+        return signal === undefined ? undefined : a[signal];
+      }
+      if (isBusInput(inner.kind)) {
+        const signal = child.signals.get(bitKey(ref.pin, "out", bit));
+        return signal === undefined ? undefined : a[signal];
+      }
+      return undefined;
     }
     const node = inst.nodes.get(ref.node);
     if (!node) return undefined;
     if (node.kind === "sevenseg") {
-      const signal = inst.signals.get(`${node.id}:${ref.pin}`);
+      if (bit !== 0) return undefined;
+      const signal = inst.signals.get(bitKey(node.id, ref.pin, 0));
       return signal === undefined ? undefined : a[signal];
     }
-    const signal = inst.signals.get(node.id);
-    if (signal === undefined) return undefined;
-    if (node.kind === "output") return ref.pin === "in" ? a[signal] : undefined;
+    if (node.kind === "output") {
+      if (ref.pin !== "in" || bit !== 0) return undefined;
+      const signal = inst.signals.get(bitKey(node.id, "in", 0));
+      return signal === undefined ? undefined : a[signal];
+    }
     if (node.kind === "nmos" || node.kind === "pmos") {
+      if (bit !== 0) return undefined;
+      const signal = inst.signals.get(node.id);
+      if (signal === undefined) return undefined;
       if (ref.pin === "in") return a[signal];
       if (ref.pin === "gate") return b[signal];
+      return undefined;
+    }
+    if (node.kind === "adapt4_1") {
+      if (ref.pin !== "in") return undefined;
+      const signal = inst.signals.get(bitKey(node.id, "in", bit));
+      return signal === undefined ? undefined : a[signal];
+    }
+    if (node.kind === "adapt1_4") {
+      if (!["0", "1", "2", "3"].includes(ref.pin) || bit !== 0) return undefined;
+      const signal = inst.signals.get(bitKey(node.id, ref.pin, 0));
+      return signal === undefined ? undefined : a[signal];
+    }
+    if (node.kind === "adapt8_4") {
+      if (ref.pin !== "in") return undefined;
+      const signal = inst.signals.get(bitKey(node.id, "in", bit));
+      return signal === undefined ? undefined : a[signal];
+    }
+    if (node.kind === "adapt4_8") {
+      if (ref.pin !== "lo" && ref.pin !== "hi") return undefined;
+      const signal = inst.signals.get(bitKey(node.id, ref.pin, bit));
+      return signal === undefined ? undefined : a[signal];
     }
     return undefined;
   };
 
   const connect = (inst: Instance) => {
     for (const wire of inst.circuit.wires) {
-      const source = sourceOf(inst, wire.from);
-      const sink = sinkOf(inst, wire.to);
-      if (source === undefined || !sink || sink.includes(source)) continue;
-      sink.push(source);
+      const width = Math.min(pinWidthOf(inst, wire.from), pinWidthOf(inst, wire.to));
+      for (let bit = 0; bit < width; bit++) {
+        const source = sourceBit(inst, wire.from, bit);
+        const sink = sinkBit(inst, wire.to, bit);
+        if (source === undefined || !sink || sink.includes(source)) continue;
+        sink.push(source);
+      }
     }
     for (const child of inst.children.values()) connect(child);
   };
@@ -162,47 +327,123 @@ export function compile(circuit: Circuit, blocks: BlockMap): Compiled {
   const inPins = new Map<string, number[]>();
   const switches = new Map<string, number>();
 
+  const registerOut = (nodeId: string, pin: string, width: number, lookup: (bit: number) => number | undefined) => {
+    for (let bit = 0; bit < width; bit++) {
+      const sig = lookup(bit);
+      if (sig !== undefined) outPins.set(bitKey(nodeId, pin, bit), sig);
+    }
+  };
+  const registerIn = (nodeId: string, pin: string, width: number, lookup: (bit: number) => number | undefined) => {
+    for (let bit = 0; bit < width; bit++) {
+      const sig = lookup(bit);
+      if (sig !== undefined) inPins.set(bitKey(nodeId, pin, bit), a[sig]);
+    }
+  };
+
   for (const node of circuit.nodes) {
     const child = root.children.get(node.id);
     if (child) {
       for (const inner of child.nodes.values()) {
-        const signal = child.signals.get(inner.id);
-        if (signal === undefined) continue;
-        if (inner.kind === "output") outPins.set(`${node.id}:${inner.id}`, signal);
-        if (inner.kind === "input") inPins.set(`${node.id}:${inner.id}`, a[signal]);
+        if (inner.kind === "output") {
+          const signal = child.signals.get(bitKey(inner.id, "in", 0));
+          if (signal !== undefined) outPins.set(`${node.id}:${inner.id}`, signal);
+        }
+        if (inner.kind === "input") {
+          const signal = child.signals.get(bitKey(inner.id, "out", 0));
+          if (signal !== undefined) inPins.set(`${node.id}:${inner.id}`, a[signal]);
+        }
+        if (isBusInput(inner.kind)) {
+          const width = busWidth(inner.kind);
+          for (let bit = 0; bit < width; bit++) {
+            const signal = child.signals.get(bitKey(inner.id, "out", bit));
+            if (signal === undefined) continue;
+            const k = bit === 0 ? `${node.id}:${inner.id}` : `${node.id}:${inner.id}:${bit}`;
+            inPins.set(k, a[signal]);
+          }
+        }
+        if (inner.kind === "sevenseg") {
+          for (const pin of SEVEN_SEG_PINS) {
+            const signal = child.signals.get(bitKey(inner.id, pin, 0));
+            if (signal !== undefined) inPins.set(`${node.id}/${inner.id}:${pin}`, a[signal]);
+          }
+        }
       }
       continue;
     }
-    if (node.kind === "sevenseg") {
-      for (const pin of SEVEN_SEG_PINS) {
-        const seg = root.signals.get(`${node.id}:${pin}`);
-        if (seg !== undefined) inPins.set(`${node.id}:${pin}`, a[seg]);
-      }
-      continue;
-    }
-    const signal = root.signals.get(node.id);
-    if (signal === undefined) continue;
+
     switch (node.kind) {
-      case "input":
+      case "input": {
+        const signal = root.signals.get(bitKey(node.id, "out", 0));
+        if (signal === undefined) break;
         switches.set(node.id, signal);
         outPins.set(`${node.id}:out`, signal);
         break;
-      case "power":
-        outPins.set(`${node.id}:out`, signal);
+      }
+      case "bus4":
+      case "bus8": {
+        const width = busWidth(node.kind);
+        for (let bit = 0; bit < width; bit++) {
+          const signal = root.signals.get(bitKey(node.id, "out", bit));
+          if (signal === undefined) continue;
+          switches.set(`${node.id}:${bit}`, signal);
+          outPins.set(bitKey(node.id, "out", bit), signal);
+        }
         break;
+      }
+      case "power": {
+        const signal = root.signals.get(bitKey(node.id, "out", 0));
+        if (signal !== undefined) outPins.set(`${node.id}:out`, signal);
+        break;
+      }
       case "output":
-        inPins.set(`${node.id}:in`, a[signal]);
+        registerIn(node.id, "in", 1, () => root.signals.get(bitKey(node.id, "in", 0)));
         break;
       case "nmos":
-      case "pmos":
+      case "pmos": {
+        const signal = root.signals.get(node.id);
+        if (signal === undefined) break;
         outPins.set(`${node.id}:out`, signal);
         inPins.set(`${node.id}:in`, a[signal]);
         inPins.set(`${node.id}:gate`, b[signal]);
         break;
+      }
+      case "sevenseg":
+        for (const pin of SEVEN_SEG_PINS) {
+          const seg = root.signals.get(bitKey(node.id, pin, 0));
+          if (seg !== undefined) inPins.set(`${node.id}:${pin}`, a[seg]);
+        }
+        break;
+      case "adapt4_1":
+        registerIn(node.id, "in", 4, (bit) => root.signals.get(bitKey(node.id, "in", bit)));
+        for (let i = 0; i < 4; i++) {
+          const sig = root.signals.get(bitKey(node.id, String(i), 0));
+          if (sig !== undefined) outPins.set(`${node.id}:${i}`, sig);
+        }
+        break;
+      case "adapt1_4":
+        for (let i = 0; i < 4; i++) {
+          const sig = root.signals.get(bitKey(node.id, String(i), 0));
+          if (sig !== undefined) inPins.set(`${node.id}:${i}`, a[sig]);
+        }
+        registerOut(node.id, "out", 4, (bit) => root.signals.get(bitKey(node.id, "out", bit)));
+        break;
+      case "adapt8_4":
+        registerIn(node.id, "in", 8, (bit) => root.signals.get(bitKey(node.id, "in", bit)));
+        registerOut(node.id, "lo", 4, (bit) => root.signals.get(bitKey(node.id, "lo", bit)));
+        registerOut(node.id, "hi", 4, (bit) => root.signals.get(bitKey(node.id, "hi", bit)));
+        break;
+      case "adapt4_8":
+        registerIn(node.id, "lo", 4, (bit) => root.signals.get(bitKey(node.id, "lo", bit)));
+        registerIn(node.id, "hi", 4, (bit) => root.signals.get(bitKey(node.id, "hi", bit)));
+        registerOut(node.id, "out", 8, (bit) => root.signals.get(bitKey(node.id, "out", bit)));
+        break;
     }
   }
 
-  return { kinds, a, b, keys, order: evaluationOrder(a, b), outPins, inPins, switches };
+  const keyIndex = new Map<string, number>();
+  keys.forEach((k, i) => keyIndex.set(k, i));
+
+  return { kinds, a, b, keys, order: evaluationOrder(a, b), outPins, inPins, switches, keyIndex };
 }
 
 /** Depth-first post-order over dependencies, written without recursion so long chains are safe. */
@@ -302,16 +543,46 @@ export function readPin(
   nodeId: string,
   pinId: string,
   io: "in" | "out",
+  width = 1,
 ): boolean {
   const c = snapshot.compiled;
   if (!c) return false;
-  const key = `${nodeId}:${pinId}`;
-  if (io === "out") {
-    const signal = c.outPins.get(key);
-    return signal !== undefined && snapshot.values[signal] === 1;
+  for (let bit = 0; bit < width; bit++) {
+    const key = bitKey(nodeId, pinId, bit);
+    if (io === "out") {
+      const signal = c.outPins.get(key);
+      if (signal !== undefined && snapshot.values[signal] === 1) return true;
+    } else {
+      const sources = c.inPins.get(key);
+      if (sources !== undefined && anyHigh(sources, snapshot.values)) return true;
+    }
   }
-  const sources = c.inPins.get(key);
-  return sources !== undefined && anyHigh(sources, snapshot.values);
+  return false;
+}
+
+/** Reads a nested signal by its compile key (e.g. `blockId/segId/a`). */
+export function readSignalKey(snapshot: SimSnapshot, key: string): boolean {
+  const c = snapshot.compiled;
+  if (!c) return false;
+  const index = c.keyIndex.get(key);
+  return index !== undefined && snapshot.values[index] === 1;
+}
+
+/** Segment on/off string for a seven-seg node nested under `path` ("" at top level). */
+export function readSevenSeg(
+  snapshot: SimSnapshot,
+  nodeId: string,
+  path = "",
+): string {
+  let values = "";
+  for (const pin of SEVEN_SEG_PINS) {
+    if (path) {
+      values += readSignalKey(snapshot, `${path}${nodeId}/${pin}`) ? "1" : "0";
+    } else {
+      values += readPin(snapshot, nodeId, pin, "in") ? "1" : "0";
+    }
+  }
+  return values;
 }
 
 function topologyKey(circuit: Circuit): string {
@@ -359,8 +630,17 @@ export class Simulator {
     }
 
     for (const node of circuit.nodes) {
-      const signal = this.compiled.switches.get(node.id);
-      if (signal !== undefined) this.values[signal] = node.on ? 1 : 0;
+      if (node.kind === "input") {
+        const signal = this.compiled.switches.get(node.id);
+        if (signal !== undefined) this.values[signal] = node.on ? 1 : 0;
+      } else if (isBusInput(node.kind)) {
+        const width = busWidth(node.kind);
+        const bits = node.bits ?? [];
+        for (let i = 0; i < width; i++) {
+          const signal = this.compiled.switches.get(`${node.id}:${i}`);
+          if (signal !== undefined) this.values[signal] = bits[i] ? 1 : 0;
+        }
+      }
     }
 
     this.publish(settle(this.compiled, this.values));

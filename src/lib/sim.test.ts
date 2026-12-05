@@ -245,6 +245,33 @@ describe("simulator", () => {
     expect(lamp(sim, "q")).toBe(false);
   });
 
+  it("carries a 4-bit bus through a 4→1 adapter", () => {
+    const circuit: Circuit = {
+      nodes: [
+        node("bus", "bus4"),
+        node("split", "adapt4_1"),
+        node("q0", "output"),
+        node("q1", "output"),
+        node("q2", "output"),
+        node("q3", "output"),
+      ],
+      wires: [
+        wire("bus:out", "split:in"),
+        wire("split:0", "q0:in"),
+        wire("split:1", "q1:in"),
+        wire("split:2", "q2:in"),
+        wire("split:3", "q3:in"),
+      ],
+    };
+    circuit.nodes[0].bits = [true, false, true, false];
+    const sim = simulator();
+    sim.update(circuit, new Map());
+    expect(lamp(sim, "q0")).toBe(true);
+    expect(lamp(sim, "q1")).toBe(false);
+    expect(lamp(sim, "q2")).toBe(true);
+    expect(lamp(sim, "q3")).toBe(false);
+  });
+
   it("lights each seven-segment pin independently", () => {
     // Digit pattern for "3": a b c d g
     const circuit: Circuit = {

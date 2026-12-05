@@ -3,17 +3,29 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   GRID,
+  blockSevenSegs,
+  busWidth,
+  circuitBounds,
+  isBusInput,
   nodeGeometry,
+  pinWidth,
   snap,
   uid,
+  type BlockDef,
   type BlockMap,
   type Circuit,
   type NodeGeom,
   type PinDir,
   type PinRef,
+  type WirePoint,
 } from "@/lib/circuit";
-import { readPin, type SimSnapshot } from "@/lib/sim";
-import { COLORS, NodeShape, wirePath } from "./node-shape";
+import { readPin, readSevenSeg, readSignalKey, type SimSnapshot } from "@/lib/sim";
+import {
+  COLORS,
+  NodeShape,
+  strokeForWidth,
+  wirePathThrough,
+} from "./node-shape";
 
 export interface View {
   /** Screen position of the world origin, in pixels from the canvas corner. */
@@ -23,11 +35,18 @@ export interface View {
   k: number;
 }
 
-export const MIN_ZOOM = 0.2;
+export const MIN_ZOOM = 0.15;
 export const MAX_ZOOM = 3;
+export const MAX_ZOOM_INSPECT = 80;
 
-export function zoomAt(view: View, px: number, py: number, zoom: number): View {
-  const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+export function zoomAt(
+  view: View,
+  px: number,
+  py: number,
+  zoom: number,
+  maxZoom = MAX_ZOOM,
+): View {
+  const k = Math.min(maxZoom, Math.max(MIN_ZOOM, zoom));
   const wx = (px - view.x) / view.k;
   const wy = (py - view.y) / view.k;
   return { k, x: px - wx * k, y: py - wy * k };
@@ -40,6 +59,7 @@ interface PinPosition {
   x: number;
   y: number;
   dir: PinDir;
+  width: number;
 }
 
 interface DraftWire {
@@ -47,6 +67,7 @@ interface DraftWire {
   x: number;
   y: number;
   target: PinPosition | null;
+  points: WirePoint[];
 }
 
 interface Box {
@@ -64,16 +85,16 @@ type Gesture =
       startY: number;
       origin: Map<string, { x: number; y: number }>;
       moved: boolean;
-      /** Input to flip if the press turns out to be a click rather than a drag. */
       toggleId: string | null;
+      toggleBit: number | null;
     }
   | {
       type: "wire";
       startX: number;
       startY: number;
       moved: boolean;
-      /** Input whose out pin was pressed; a short click toggles it instead of wiring. */
       toggleId: string | null;
+      toggleBit: number | null;
     }
   | { type: "box" }
   | { type: "pinch"; distance: number; midX: number; midY: number; view: View };
@@ -90,27 +111,185 @@ interface CanvasProps {
   onChange: (circuit: Circuit, record: boolean) => void;
   /** Adds an undo step for the current circuit before a drag starts changing it. */
   onCheckpoint: () => void;
+  /** Peek inside blocks and raise the zoom ceiling. */
+  inspectMode?: boolean;
 }
+
+const WAYPOINT_SPACING = 28;
 
 const WireView = memo(function WireView({
   id,
   d,
   on,
   selected,
+  width,
 }: {
   id: string;
   d: string;
   on: boolean;
   selected: boolean;
+  width: number;
 }) {
+  const stroke = strokeForWidth(width, on);
   return (
     <g data-wire={id} className="cursor-pointer">
-      {selected && <path d={d} fill="none" stroke={COLORS.select} strokeWidth={7} strokeOpacity={0.55} strokeLinecap="round" />}
-      <path d={d} fill="none" stroke={on ? COLORS.on : COLORS.off} strokeWidth={on ? 3 : 2.5} strokeLinecap="round" />
-      <path d={d} fill="none" stroke="transparent" strokeWidth={16} />
+      {selected && (
+        <path
+          d={d}
+          fill="none"
+          stroke={COLORS.select}
+          strokeWidth={stroke + 4}
+          strokeOpacity={0.55}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+      <path
+        d={d}
+        fill="none"
+        stroke={on ? COLORS.on : COLORS.off}
+        strokeWidth={stroke}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d={d} fill="none" stroke="transparent" strokeWidth={Math.max(16, stroke + 10)} />
     </g>
   );
 });
+
+function NestedCircuitView({
+  def,
+  blocks,
+  snapshot,
+  pathPrefix,
+  width,
+  height,
+  depth,
+  inspectMode,
+  viewScale,
+}: {
+  def: BlockDef;
+  blocks: BlockMap;
+  snapshot: SimSnapshot;
+  pathPrefix: string;
+  width: number;
+  height: number;
+  depth: number;
+  inspectMode: boolean;
+  viewScale: number;
+}) {
+  const bounds = circuitBounds(def.circuit, blocks);
+  if (!bounds) return null;
+  const pad = 12;
+  const bw = Math.max(1, bounds.maxX - bounds.minX);
+  const bh = Math.max(1, bounds.maxY - bounds.minY);
+  const scale = Math.min((width - pad * 2) / bw, (height - pad * 2) / bh);
+  const ox = pad + (width - pad * 2 - bw * scale) / 2 - bounds.minX * scale;
+  const oy = pad + (height - pad * 2 - bh * scale) / 2 - bounds.minY * scale;
+  const nestedScale = viewScale * scale;
+
+  return (
+    <g transform={`translate(${ox}, ${oy}) scale(${scale})`}>
+      {def.circuit.wires.map((w) => {
+        const fromNode = def.circuit.nodes.find((n) => n.id === w.from.node);
+        const toNode = def.circuit.nodes.find((n) => n.id === w.to.node);
+        if (!fromNode || !toNode) return null;
+        const fromGeom = nodeGeometry(fromNode, blocks);
+        const toGeom = nodeGeometry(toNode, blocks);
+        const fromPin = fromGeom.pins.find((p) => p.id === w.from.pin);
+        const toPin = toGeom.pins.find((p) => p.id === w.to.pin);
+        if (!fromPin || !toPin) return null;
+        const a = {
+          x: fromNode.x + fromPin.x,
+          y: fromNode.y + fromPin.y,
+          dir: fromPin.dir,
+        };
+        const b = {
+          x: toNode.x + toPin.x,
+          y: toNode.y + toPin.y,
+          dir: toPin.dir,
+        };
+        const on =
+          readSignalKey(snapshot, `${pathPrefix}${w.from.node}`) ||
+          readSignalKey(snapshot, `${pathPrefix}${w.from.node}/0`) ||
+          readPin(snapshot, w.from.node, w.from.pin, "out", pinWidth(fromPin));
+        return (
+          <path
+            key={w.id}
+            d={wirePathThrough(a, b, w.points)}
+            fill="none"
+            stroke={on ? COLORS.on : COLORS.off}
+            strokeWidth={strokeForWidth(pinWidth(fromPin), on) / Math.max(scale, 0.2)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity={0.9}
+            pointerEvents="none"
+          />
+        );
+      })}
+      {def.circuit.nodes.map((node) => {
+        const geom = nodeGeometry(node, blocks);
+        const childDef =
+          node.kind === "block" && node.blockId ? blocks.get(node.blockId) : undefined;
+        let pinValues = "";
+        if (node.kind === "sevenseg") {
+          pinValues = readSevenSeg(snapshot, node.id, pathPrefix);
+        } else if (node.kind === "power") {
+          pinValues = "1";
+        } else {
+          for (const p of geom.pins) {
+            const key = `${pathPrefix}${node.id}`;
+            const lit =
+              readSignalKey(snapshot, key) ||
+              readSignalKey(snapshot, `${key}/0`) ||
+              readPin(snapshot, node.id, p.id, p.io, pinWidth(p));
+            pinValues += lit ? "1" : "0";
+          }
+        }
+        const segs =
+          childDef && !inspectMode
+            ? blockSevenSegs(childDef).map((seg) => ({
+                values: readSevenSeg(snapshot, seg.id, `${pathPrefix}${node.id}/`),
+              }))
+            : undefined;
+        const expand =
+          inspectMode &&
+          childDef &&
+          depth < 6 &&
+          nestedScale * Math.min(geom.w, geom.h) > 70;
+        return (
+          <g key={node.id} transform={`translate(${node.x}, ${node.y})`} pointerEvents="none">
+            <NodeShape
+              kind={node.kind}
+              geom={geom}
+              pinValues={pinValues}
+              label={node.label}
+              blockName={childDef?.name}
+              blockColor={childDef?.color}
+              bitValues={node.bits}
+              segOverlays={segs}
+              inspectContent={
+                expand && childDef ? (
+                  <NestedCircuitView
+                    def={childDef}
+                    blocks={blocks}
+                    snapshot={snapshot}
+                    pathPrefix={`${pathPrefix}${node.id}/`}
+                    width={geom.w}
+                    height={geom.h}
+                    depth={depth + 1}
+                    inspectMode={inspectMode}
+                    viewScale={nestedScale}
+                  />
+                ) : undefined
+              }
+            />
+          </g>
+        );
+      })}
+    </g>
+  );
+}
 
 export function Canvas({
   circuit,
@@ -122,12 +301,15 @@ export function Canvas({
   onSelectionChange,
   onChange,
   onCheckpoint,
+  inspectMode = false,
 }: CanvasProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<Gesture | null>(null);
+  const draftRef = useRef<DraftWire | null>(null);
   const [draft, setDraft] = useState<DraftWire | null>(null);
   const [box, setBox] = useState<Box | null>(null);
+  const maxZoom = inspectMode ? MAX_ZOOM_INSPECT : MAX_ZOOM;
 
   const layout = useMemo(() => {
     const geoms = new Map<string, NodeGeom>();
@@ -143,6 +325,7 @@ export function Canvas({
           x: node.x + p.x,
           y: node.y + p.y,
           dir: p.dir,
+          width: pinWidth(p),
         });
       }
     }
@@ -156,13 +339,14 @@ export function Canvas({
       e.preventDefault();
       const rect = svg.getBoundingClientRect();
       const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-      // Trackpad pinches arrive as ctrl+wheel with small deltas.
       const factor = Math.exp(-delta * (e.ctrlKey ? 0.01 : 0.0015));
-      onViewChange((v) => zoomAt(v, e.clientX - rect.left, e.clientY - rect.top, v.k * factor));
+      onViewChange((v) =>
+        zoomAt(v, e.clientX - rect.left, e.clientY - rect.top, v.k * factor, maxZoom),
+      );
     };
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
-  }, [onViewChange]);
+  }, [onViewChange, maxZoom]);
 
   const toLocal = (clientX: number, clientY: number) => {
     const rect = svgRef.current!.getBoundingClientRect();
@@ -174,12 +358,17 @@ export function Canvas({
     return { x: (p.x - view.x) / view.k, y: (p.y - view.y) / view.k };
   };
 
-  const nearestPin = (x: number, y: number, io: "in" | "out"): PinPosition | null => {
+  const nearestPin = (
+    x: number,
+    y: number,
+    io: "in" | "out",
+    width: number,
+  ): PinPosition | null => {
     const reach = Math.max(12, 24 / view.k);
     let best: PinPosition | null = null;
     let bestDistance = reach;
     for (const pin of layout.pins.values()) {
-      if (pin.io !== io) continue;
+      if (pin.io !== io || pin.width !== width) continue;
       const distance = Math.hypot(pin.x - x, pin.y - y);
       if (distance <= bestDistance) {
         best = pin;
@@ -194,6 +383,7 @@ export function Canvas({
     const p1 = toLocal(a.x, a.y);
     const p2 = toLocal(b.x, b.y);
     setDraft(null);
+    draftRef.current = null;
     setBox(null);
     gesture.current = {
       type: "pinch",
@@ -204,12 +394,30 @@ export function Canvas({
     };
   };
 
+  const toggleBusBit = (nodeId: string, bit: number) => {
+    onChange(
+      {
+        ...circuit,
+        nodes: circuit.nodes.map((n) => {
+          if (n.id !== nodeId || !isBusInput(n.kind)) return n;
+          const width = busWidth(n.kind);
+          const bits = [...(n.bits ?? Array(width).fill(false))];
+          bits[bit] = !bits[bit];
+          return { ...n, bits };
+        }),
+      },
+      false,
+    );
+  };
+
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.pointerType === "mouse" && e.button === 2) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {}
+    } catch {
+      /* ignore */
+    }
 
     if (pointers.current.size === 2) return startPinch();
     if (pointers.current.size > 2) return;
@@ -219,6 +427,23 @@ export function Canvas({
       gesture.current = { type: "pan", startX: e.clientX, startY: e.clientY, view, moved: false };
     };
     if (e.button === 1) return startPan();
+
+    const busBit = target.closest<SVGElement>("[data-bus-bit]");
+    if (busBit?.dataset.busNode != null && busBit.dataset.busBit != null) {
+      const nodeId = busBit.dataset.busNode;
+      const bit = Number(busBit.dataset.busBit);
+      gesture.current = {
+        type: "move",
+        startX: e.clientX,
+        startY: e.clientY,
+        origin: new Map(),
+        moved: false,
+        toggleId: nodeId,
+        toggleBit: bit,
+      };
+      if (!selection.has(nodeId)) onSelectionChange(new Set([nodeId]));
+      return;
+    }
 
     const pinEl = target.closest<SVGElement>("[data-pin-id]");
     if (pinEl) {
@@ -232,8 +457,11 @@ export function Canvas({
           startY: e.clientY,
           moved: false,
           toggleId: owner?.kind === "input" && from.pin === "out" ? owner.id : null,
+          toggleBit: null,
         };
-        setDraft({ from, x: world.x, y: world.y, target: null });
+        const next: DraftWire = { from, x: world.x, y: world.y, target: null, points: [] };
+        draftRef.current = next;
+        setDraft(next);
       }
       return;
     }
@@ -265,6 +493,7 @@ export function Canvas({
         origin,
         moved: false,
         toggleId,
+        toggleBit: null,
       };
       return;
     }
@@ -306,7 +535,13 @@ export function Canvas({
         const midX = (p1.x + p2.x) / 2;
         const midY = (p1.y + p2.y) / 2;
         onViewChange(() => {
-          const zoomed = zoomAt(g.view, g.midX, g.midY, (g.view.k * distance) / g.distance);
+          const zoomed = zoomAt(
+            g.view,
+            g.midX,
+            g.midY,
+            (g.view.k * distance) / g.distance,
+            maxZoom,
+          );
           return { ...zoomed, x: zoomed.x + midX - g.midX, y: zoomed.y + midY - g.midY };
         });
         return;
@@ -320,6 +555,10 @@ export function Canvas({
         return;
       }
       case "move": {
+        if (g.origin.size === 0) {
+          if (Math.hypot(e.clientX - g.startX, e.clientY - g.startY) >= 5) g.moved = true;
+          return;
+        }
         const dx = e.clientX - g.startX;
         const dy = e.clientY - g.startY;
         if (!g.moved) {
@@ -347,14 +586,26 @@ export function Canvas({
           g.moved = true;
         }
         const world = toWorld(e.clientX, e.clientY);
-        setDraft((d) =>
-          d && {
+        setDraft((d) => {
+          if (!d) return d;
+          const points = [...d.points];
+          const last =
+            points.length > 0
+              ? points[points.length - 1]
+              : { x: d.from.x, y: d.from.y };
+          if (Math.hypot(world.x - last.x, world.y - last.y) >= WAYPOINT_SPACING) {
+            points.push({ x: world.x, y: world.y });
+          }
+          const next: DraftWire = {
             ...d,
             x: world.x,
             y: world.y,
-            target: nearestPin(world.x, world.y, d.from.io === "out" ? "in" : "out"),
-          },
-        );
+            points,
+            target: nearestPin(world.x, world.y, d.from.io === "out" ? "in" : "out", d.from.width),
+          };
+          draftRef.current = next;
+          return next;
+        });
         return;
       }
       case "box": {
@@ -376,29 +627,39 @@ export function Canvas({
         if (!g.moved && !cancelled) onSelectionChange(new Set());
         return;
       case "move":
-        if (!g.moved && !cancelled && g.toggleId) {
-          const id = g.toggleId;
-          onChange(
-            { ...circuit, nodes: circuit.nodes.map((n) => (n.id === id ? { ...n, on: !n.on } : n)) },
-            false,
-          );
+        if (!g.moved && !cancelled && g.toggleId != null) {
+          if (g.toggleBit != null) toggleBusBit(g.toggleId, g.toggleBit);
+          else {
+            const id = g.toggleId;
+            onChange(
+              {
+                ...circuit,
+                nodes: circuit.nodes.map((n) => (n.id === id ? { ...n, on: !n.on } : n)),
+              },
+              false,
+            );
+          }
         }
         return;
       case "wire": {
-        const d = draft;
+        const d = draftRef.current ?? draft;
         setDraft(null);
+        draftRef.current = null;
         if (cancelled) return;
-        // A short press on an Input's out pin is a toggle, not a failed wire.
         if (!g.moved && !d?.target && g.toggleId) {
           const id = g.toggleId;
           onChange(
-            { ...circuit, nodes: circuit.nodes.map((n) => (n.id === id ? { ...n, on: !n.on } : n)) },
+            {
+              ...circuit,
+              nodes: circuit.nodes.map((n) => (n.id === id ? { ...n, on: !n.on } : n)),
+            },
             false,
           );
           return;
         }
         if (!d?.target) return;
         const [source, sink] = d.from.io === "out" ? [d.from, d.target] : [d.target, d.from];
+        if (source.width !== sink.width) return;
         const from: PinRef = { node: source.node, pin: source.pin };
         const to: PinRef = { node: sink.node, pin: sink.pin };
         const exists = circuit.wires.some(
@@ -409,7 +670,16 @@ export function Canvas({
             w.to.pin === to.pin,
         );
         if (!exists) {
-          onChange({ ...circuit, wires: [...circuit.wires, { id: uid("w"), from, to }] }, true);
+          // Keep the path the cursor traced; reverse when the drag started on an input pin.
+          const points =
+            d.from.io === "out" ? d.points : [...d.points].reverse();
+          onChange(
+            {
+              ...circuit,
+              wires: [...circuit.wires, { id: uid("w"), from, to, points: points.length ? points : undefined }],
+            },
+            true,
+          );
         }
         return;
       }
@@ -425,7 +695,9 @@ export function Canvas({
         for (const n of circuit.nodes) {
           const geom = layout.geoms.get(n.id);
           if (!geom) continue;
-          if (n.x < maxX && n.x + geom.w > minX && n.y < maxY && n.y + geom.h > minY) picked.add(n.id);
+          if (n.x < maxX && n.x + geom.w > minX && n.y < maxY && n.y + geom.h > minY) {
+            picked.add(n.id);
+          }
         }
         onSelectionChange(picked);
         return;
@@ -435,7 +707,6 @@ export function Canvas({
     }
   };
 
-  // Zoomed far out, a dot on every grid cell turns to noise, so only every fifth is drawn.
   const step = GRID * view.k < 11 ? GRID * 5 * view.k : GRID * view.k;
   const draftEnd = draft?.target ?? null;
 
@@ -474,9 +745,10 @@ export function Canvas({
             <WireView
               key={w.id}
               id={w.id}
-              d={wirePath(a, b)}
-              on={readPin(snapshot, w.from.node, w.from.pin, "out")}
+              d={wirePathThrough(a, b, w.points)}
+              on={readPin(snapshot, w.from.node, w.from.pin, "out", a.width)}
               selected={selection.has(w.id)}
+              width={a.width}
             />
           );
         })}
@@ -486,8 +758,19 @@ export function Canvas({
           if (!geom) return null;
           const def = node.kind === "block" && node.blockId ? blocks.get(node.blockId) : undefined;
           let pinValues = "";
-          for (const p of geom.pins) pinValues += readPin(snapshot, node.id, p.id, p.io) ? "1" : "0";
+          for (const p of geom.pins) {
+            pinValues += readPin(snapshot, node.id, p.id, p.io, pinWidth(p)) ? "1" : "0";
+          }
           if (node.kind === "power") pinValues = "1";
+          const segs = def
+            ? blockSevenSegs(def).map((seg) => ({
+                values: readSevenSeg(snapshot, seg.id, `${node.id}/`),
+              }))
+            : undefined;
+          const expand =
+            inspectMode &&
+            def &&
+            view.k * Math.min(geom.w, geom.h) > 90;
           return (
             <g key={node.id} transform={`translate(${node.x} ${node.y})`}>
               <NodeShape
@@ -500,6 +783,23 @@ export function Canvas({
                 blockColor={def?.color}
                 selected={selection.has(node.id)}
                 highlightPin={draftEnd?.node === node.id ? draftEnd.pin : undefined}
+                bitValues={node.bits}
+                segOverlays={expand ? undefined : segs}
+                inspectContent={
+                  expand && def ? (
+                    <NestedCircuitView
+                      def={def}
+                      blocks={blocks}
+                      snapshot={snapshot}
+                      pathPrefix={`${node.id}/`}
+                      width={geom.w}
+                      height={geom.h}
+                      depth={1}
+                      inspectMode={inspectMode}
+                      viewScale={view.k}
+                    />
+                  ) : undefined
+                }
               />
             </g>
           );
@@ -509,13 +809,22 @@ export function Canvas({
           <path
             d={
               draft.from.io === "out"
-                ? wirePath(draft.from, draft.target ?? { x: draft.x, y: draft.y })
-                : wirePath(draft.target ?? { x: draft.x, y: draft.y }, draft.from)
+                ? wirePathThrough(
+                    draft.from,
+                    draft.target ?? { x: draft.x, y: draft.y },
+                    draft.points,
+                  )
+                : wirePathThrough(
+                    draft.target ?? { x: draft.x, y: draft.y },
+                    draft.from,
+                    [...draft.points].reverse(),
+                  )
             }
             fill="none"
             stroke={COLORS.select}
-            strokeWidth={2.5}
+            strokeWidth={strokeForWidth(draft.from.width, false)}
             strokeLinecap="round"
+            strokeLinejoin="round"
             strokeDasharray={draft.target ? undefined : "6 6"}
             pointerEvents="none"
           />

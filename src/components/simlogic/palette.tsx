@@ -50,6 +50,12 @@ const PARTS: Exclude<PartKind, "block">[] = [
   "nmos",
   "pmos",
   "sevenseg",
+  "bus4",
+  "bus8",
+  "adapt4_1",
+  "adapt1_4",
+  "adapt8_4",
+  "adapt4_8",
 ];
 
 const SAMPLE_PINS: Record<Exclude<PartKind, "block">, string> = {
@@ -60,6 +66,12 @@ const SAMPLE_PINS: Record<Exclude<PartKind, "block">, string> = {
   pmos: "101",
   // All segments on → shows an 8 in the palette preview.
   sevenseg: "1111111",
+  bus4: "1",
+  bus8: "1",
+  adapt4_1: "11111",
+  adapt1_4: "11111",
+  adapt8_4: "111",
+  adapt4_8: "111",
 };
 
 function Entry({

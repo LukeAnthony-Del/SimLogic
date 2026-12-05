@@ -55,7 +55,22 @@ export function HelpDialog({
 
         <Section title="Parts">
           <ul className="grid gap-1">
-            {(["input", "output", "power", "nmos", "pmos", "sevenseg"] as const).map((kind) => (
+            {(
+              [
+                "input",
+                "output",
+                "power",
+                "nmos",
+                "pmos",
+                "sevenseg",
+                "bus4",
+                "bus8",
+                "adapt4_1",
+                "adapt1_4",
+                "adapt8_4",
+                "adapt4_8",
+              ] as const
+            ).map((kind) => (
               <li key={kind}>
                 <span className="font-medium text-foreground">{PART_INFO[kind].name}.</span>{" "}
                 {PART_INFO[kind].hint}
@@ -80,7 +95,8 @@ export function HelpDialog({
           <p>
             Drag empty space to move, scroll or pinch to zoom. Hold <Key>Shift</Key> and drag to
             select several parts, <Key>Delete</Key> removes the selection, and <Key>Ctrl</Key>/
-            <Key>⌘</Key> <Key>Z</Key> undoes.
+            <Key>⌘</Key> <Key>Z</Key> undoes. The microscope button counts transistors and lets you
+            zoom deep into blocks so you can see the wires and parts inside.
           </p>
         </Section>
 
