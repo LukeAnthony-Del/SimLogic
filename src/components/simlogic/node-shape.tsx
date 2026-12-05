@@ -17,12 +17,6 @@ export const COLORS = {
   power: "#fbbf24",
 };
 
-const DIRECTION: Record<PinDir, [number, number]> = {
-  left: [-1, 0],
-  right: [1, 0],
-  up: [0, -1],
-};
-
 export interface WireEnd {
   x: number;
   y: number;
@@ -30,19 +24,15 @@ export interface WireEnd {
   dir?: PinDir;
 }
 
-/** Bezier between two ends with no waypoints. */
+/** Straight segment between two ends (legacy helper). */
 export function wirePath(a: WireEnd, b: WireEnd): string {
-  const reach = Math.max(24, Math.min(140, Math.hypot(b.x - a.x, b.y - a.y) * 0.5));
-  const [ax, ay] = a.dir ? DIRECTION[a.dir] : [0, 0];
-  const [bx, by] = b.dir ? DIRECTION[b.dir] : [0, 0];
-  return `M${a.x} ${a.y} C${a.x + ax * reach} ${a.y + ay * reach} ${b.x + bx * reach} ${b.y + by * reach} ${b.x} ${b.y}`;
+  return wirePathThrough(a, b);
 }
 
-/** Polyline through optional waypoints so a drag can follow the cursor. */
+/** Straight segments through optional turn points. */
 export function wirePathThrough(a: WireEnd, b: WireEnd, points?: WirePoint[]): string {
-  if (!points || points.length === 0) return wirePath(a, b);
   const parts = [`M${a.x} ${a.y}`];
-  for (const p of points) parts.push(`L${p.x} ${p.y}`);
+  for (const p of points ?? []) parts.push(`L${p.x} ${p.y}`);
   parts.push(`L${b.x} ${b.y}`);
   return parts.join(" ");
 }

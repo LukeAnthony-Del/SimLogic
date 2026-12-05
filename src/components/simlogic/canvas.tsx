@@ -115,8 +115,6 @@ interface CanvasProps {
   inspectMode?: boolean;
 }
 
-const WAYPOINT_SPACING = 28;
-
 const WireView = memo(function WireView({
   id,
   d,
@@ -348,6 +346,40 @@ export function Canvas({
     return () => svg.removeEventListener("wheel", onWheel);
   }, [onViewChange, maxZoom]);
 
+  // Keep the rubber-band end under the cursor while placing turns between clicks.
+  useEffect(() => {
+    if (!draft) return;
+    const onMove = (e: PointerEvent) => {
+      if (gesture.current?.type === "wire") return;
+      const world = toWorld(e.clientX, e.clientY);
+      setDraft((d) => {
+        if (!d) return d;
+        const next: DraftWire = {
+          ...d,
+          x: world.x,
+          y: world.y,
+          target: nearestPin(world.x, world.y, d.from.io === "out" ? "in" : "out", d.from.width),
+        };
+        draftRef.current = next;
+        return next;
+      });
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      draftRef.current = null;
+      setDraft(null);
+      gesture.current = null;
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("keydown", onKey);
+    };
+    // nearestPin/toWorld close over view + layout; refresh when those change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft, view, layout]);
+
   const toLocal = (clientX: number, clientY: number) => {
     const rect = svgRef.current!.getBoundingClientRect();
     return { x: clientX - rect.left, y: clientY - rect.top };
@@ -410,8 +442,57 @@ export function Canvas({
     );
   };
 
+  const clearDraft = () => {
+    draftRef.current = null;
+    setDraft(null);
+  };
+
+  const commitWire = (d: DraftWire, target: PinPosition) => {
+    const [source, sink] = d.from.io === "out" ? [d.from, target] : [target, d.from];
+    if (source.width !== sink.width) return;
+    const from: PinRef = { node: source.node, pin: source.pin };
+    const to: PinRef = { node: sink.node, pin: sink.pin };
+    const exists = circuit.wires.some(
+      (w) =>
+        w.from.node === from.node &&
+        w.from.pin === from.pin &&
+        w.to.node === to.node &&
+        w.to.pin === to.pin,
+    );
+    if (exists) {
+      clearDraft();
+      return;
+    }
+    const points = d.from.io === "out" ? d.points : [...d.points].reverse();
+    onChange(
+      {
+        ...circuit,
+        wires: [
+          ...circuit.wires,
+          { id: uid("w"), from, to, points: points.length ? points : undefined },
+        ],
+      },
+      true,
+    );
+    clearDraft();
+  };
+
+  const addTurn = (d: DraftWire, x: number, y: number) => {
+    const point = { x: snap(x), y: snap(y) };
+    const last =
+      d.points.length > 0 ? d.points[d.points.length - 1] : { x: d.from.x, y: d.from.y };
+    if (Math.hypot(point.x - last.x, point.y - last.y) < 4) return d;
+    const next: DraftWire = { ...d, points: [...d.points, point], x: point.x, y: point.y, target: null };
+    draftRef.current = next;
+    setDraft(next);
+    return next;
+  };
+
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (e.pointerType === "mouse" && e.button === 2) return;
+    if (e.pointerType === "mouse" && e.button === 2) {
+      if (draftRef.current) clearDraft();
+      return;
+    }
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -427,6 +508,27 @@ export function Canvas({
       gesture.current = { type: "pan", startX: e.clientX, startY: e.clientY, view, moved: false };
     };
     if (e.button === 1) return startPan();
+
+    // Active routing: click a matching pin to finish, or empty space to place a turn.
+    const active = draftRef.current;
+    if (active && !gesture.current) {
+      const pinEl = target.closest<SVGElement>("[data-pin-id]");
+      if (pinEl) {
+        const pin = layout.pins.get(`${pinEl.dataset.pinNode}:${pinEl.dataset.pinId}`);
+        if (
+          pin &&
+          pin.io !== active.from.io &&
+          pin.width === active.from.width &&
+          !(pin.node === active.from.node && pin.pin === active.from.pin)
+        ) {
+          commitWire(active, pin);
+          return;
+        }
+      }
+      const world = toWorld(e.clientX, e.clientY);
+      addTurn(active, world.x, world.y);
+      return;
+    }
 
     const busBit = target.closest<SVGElement>("[data-bus-bit]");
     if (busBit?.dataset.busNode != null && busBit.dataset.busBit != null) {
@@ -588,19 +690,10 @@ export function Canvas({
         const world = toWorld(e.clientX, e.clientY);
         setDraft((d) => {
           if (!d) return d;
-          const points = [...d.points];
-          const last =
-            points.length > 0
-              ? points[points.length - 1]
-              : { x: d.from.x, y: d.from.y };
-          if (Math.hypot(world.x - last.x, world.y - last.y) >= WAYPOINT_SPACING) {
-            points.push({ x: world.x, y: world.y });
-          }
           const next: DraftWire = {
             ...d,
             x: world.x,
             y: world.y,
-            points,
             target: nearestPin(world.x, world.y, d.from.io === "out" ? "in" : "out", d.from.width),
           };
           draftRef.current = next;
@@ -643,10 +736,12 @@ export function Canvas({
         return;
       case "wire": {
         const d = draftRef.current ?? draft;
-        setDraft(null);
-        draftRef.current = null;
-        if (cancelled) return;
+        if (cancelled) {
+          clearDraft();
+          return;
+        }
         if (!g.moved && !d?.target && g.toggleId) {
+          clearDraft();
           const id = g.toggleId;
           onChange(
             {
@@ -657,30 +752,19 @@ export function Canvas({
           );
           return;
         }
-        if (!d?.target) return;
-        const [source, sink] = d.from.io === "out" ? [d.from, d.target] : [d.target, d.from];
-        if (source.width !== sink.width) return;
-        const from: PinRef = { node: source.node, pin: source.pin };
-        const to: PinRef = { node: sink.node, pin: sink.pin };
-        const exists = circuit.wires.some(
-          (w) =>
-            w.from.node === from.node &&
-            w.from.pin === from.pin &&
-            w.to.node === to.node &&
-            w.to.pin === to.pin,
-        );
-        if (!exists) {
-          // Keep the path the cursor traced; reverse when the drag started on an input pin.
-          const points =
-            d.from.io === "out" ? d.points : [...d.points].reverse();
-          onChange(
-            {
-              ...circuit,
-              wires: [...circuit.wires, { id: uid("w"), from, to, points: points.length ? points : undefined }],
-            },
-            true,
-          );
+        if (!d) return;
+        // Dropped on a pin → finish with a straight run (plus any turns already placed).
+        if (d.target) {
+          commitWire(d, d.target);
+          return;
         }
+        // Dropped on empty space after dragging → place a turn and keep routing.
+        if (g.moved) {
+          addTurn(d, d.x, d.y);
+          return;
+        }
+        // Clicked a pin and released without moving: cancel unless we already have turns.
+        if (d.points.length === 0) clearDraft();
         return;
       }
       case "box": {

@@ -48,8 +48,9 @@ export function HelpDialog({
         <Section title="Building">
           <p>
             Drag a part from the sidebar onto the grid, or tap it to drop it in the middle. Drag from
-            one pin to another to run a wire. Click an Input to switch it on or off and watch the
-            signal travel.
+            one pin toward another to run a wire — release on empty space to place a straight turn,
+            then click the next pin to finish (Esc cancels). Click an Input to switch it on or off
+            and watch the signal travel.
           </p>
         </Section>
 

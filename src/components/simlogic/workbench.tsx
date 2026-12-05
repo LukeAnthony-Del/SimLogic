@@ -822,7 +822,8 @@ export default function Workbench() {
               </span>
             )}
             <p className="text-xs text-muted-foreground/80 max-md:hidden">
-              Drag to move · Scroll to zoom · Drag pin to pin to wire · Shift-drag to select
+              Drag to move · Scroll to zoom · Wire pin to pin (click empty space to add a turn,
+              Esc to cancel) · Shift-drag to select
             </p>
           </div>
 
