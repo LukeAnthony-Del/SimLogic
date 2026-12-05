@@ -96,8 +96,9 @@ export function HelpDialog({
           <p>
             Drag empty space to move, scroll or pinch to zoom. Hold <Key>Shift</Key> and drag to
             select several parts, <Key>Delete</Key> removes the selection, and <Key>Ctrl</Key>/
-            <Key>⌘</Key> <Key>Z</Key> undoes. The microscope button counts transistors and lets you
-            zoom deep into blocks so you can see the wires and parts inside.
+            <Key>⌘</Key> <Key>Z</Key> undoes.             The microscope button opens inspect mode: every block is expanded into its
+            transistors, inputs sit on the left and outputs on the right, and you can drag to
+            pan and scroll to zoom all the way in.
           </p>
         </Section>
 

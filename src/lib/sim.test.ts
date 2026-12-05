@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { starterCircuit, type BlockDef, type Circuit, type CircuitNode, type Wire } from "./circuit";
+import { flattenCircuit } from "./flatten";
 import { Simulator, readPin } from "./sim";
 
 let wireCount = 0;
@@ -243,6 +244,27 @@ describe("simulator", () => {
     const sim = simulator();
     sim.update(withInputs(circuit, { a: true }), LIBRARY);
     expect(lamp(sim, "q")).toBe(false);
+  });
+
+  it("flattens nested blocks into transistors with I/O on the sides", () => {
+    const circuit: Circuit = {
+      nodes: [
+        node("a", "input"),
+        node("gate", "block", 0, "not"),
+        node("q", "output"),
+      ],
+      wires: [wire("a:out", "gate:a"), wire("gate:q", "q:in")],
+    };
+    const flat = flattenCircuit(circuit, LIBRARY);
+    expect(flat.circuit.nodes.some((n) => n.kind === "block")).toBe(false);
+    expect(flat.circuit.nodes.filter((n) => n.kind === "pmos")).toHaveLength(1);
+    expect(flat.topInputs).toEqual(["a"]);
+    expect(flat.topOutputs).toEqual(["q"]);
+    const input = flat.circuit.nodes.find((n) => n.id === "a")!;
+    const output = flat.circuit.nodes.find((n) => n.id === "q")!;
+    const transistor = flat.circuit.nodes.find((n) => n.kind === "pmos")!;
+    expect(input.x).toBeLessThan(transistor.x);
+    expect(transistor.x).toBeLessThan(output.x);
   });
 
   it("carries a 4-bit bus through a 4→1 adapter", () => {

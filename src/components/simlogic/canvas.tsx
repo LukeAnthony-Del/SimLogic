@@ -5,20 +5,20 @@ import {
   GRID,
   blockSevenSegs,
   busWidth,
-  circuitBounds,
   isBusInput,
   nodeGeometry,
   pinWidth,
   snap,
   uid,
-  type BlockDef,
   type BlockMap,
   type Circuit,
+  type CircuitNode,
   type NodeGeom,
   type PinDir,
   type PinRef,
   type WirePoint,
 } from "@/lib/circuit";
+import { flattenCircuit } from "@/lib/flatten";
 import { readPin, readSevenSeg, readSignalKey, type SimSnapshot } from "@/lib/sim";
 import {
   COLORS,
@@ -35,9 +35,44 @@ export interface View {
   k: number;
 }
 
-export const MIN_ZOOM = 0.15;
+export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 3;
-export const MAX_ZOOM_INSPECT = 80;
+export const MAX_ZOOM_INSPECT = 200;
+
+function nestedPath(nodeId: string): { path: string; local: string } {
+  const slash = nodeId.lastIndexOf("/");
+  if (slash < 0) return { path: "", local: nodeId };
+  return { path: nodeId.slice(0, slash + 1), local: nodeId.slice(slash + 1) };
+}
+
+function inspectPinLit(
+  snapshot: SimSnapshot,
+  node: CircuitNode,
+  pinId: string,
+  io: "in" | "out",
+  width: number,
+): boolean {
+  if (!node.id.includes("/")) {
+    return readPin(snapshot, node.id, pinId, io, width);
+  }
+  const key = nestedPath(node.id).path + nestedPath(node.id).local;
+  if (node.kind === "sevenseg") {
+    return readSignalKey(snapshot, `${key}/${pinId}`);
+  }
+  if (io === "out") {
+    return (
+      readSignalKey(snapshot, key) ||
+      readSignalKey(snapshot, `${key}/0`) ||
+      readSignalKey(snapshot, `${key}/${pinId}`) ||
+      [...Array(width)].some((_, bit) => readSignalKey(snapshot, `${key}/${bit}`))
+    );
+  }
+  return (
+    readSignalKey(snapshot, `${key}/${pinId}`) ||
+    readSignalKey(snapshot, key) ||
+    [...Array(width)].some((_, bit) => readSignalKey(snapshot, `${key}/${bit}`))
+  );
+}
 
 export function zoomAt(
   view: View,
@@ -78,7 +113,15 @@ interface Box {
 }
 
 type Gesture =
-  | { type: "pan"; startX: number; startY: number; view: View; moved: boolean }
+  | {
+      type: "pan";
+      startX: number;
+      startY: number;
+      view: View;
+      moved: boolean;
+      toggleId?: string | null;
+      toggleBit?: number | null;
+    }
   | {
       type: "move";
       startX: number;
@@ -155,140 +198,6 @@ const WireView = memo(function WireView({
   );
 });
 
-function NestedCircuitView({
-  def,
-  blocks,
-  snapshot,
-  pathPrefix,
-  width,
-  height,
-  depth,
-  inspectMode,
-  viewScale,
-}: {
-  def: BlockDef;
-  blocks: BlockMap;
-  snapshot: SimSnapshot;
-  pathPrefix: string;
-  width: number;
-  height: number;
-  depth: number;
-  inspectMode: boolean;
-  viewScale: number;
-}) {
-  const bounds = circuitBounds(def.circuit, blocks);
-  if (!bounds) return null;
-  const pad = 12;
-  const bw = Math.max(1, bounds.maxX - bounds.minX);
-  const bh = Math.max(1, bounds.maxY - bounds.minY);
-  const scale = Math.min((width - pad * 2) / bw, (height - pad * 2) / bh);
-  const ox = pad + (width - pad * 2 - bw * scale) / 2 - bounds.minX * scale;
-  const oy = pad + (height - pad * 2 - bh * scale) / 2 - bounds.minY * scale;
-  const nestedScale = viewScale * scale;
-
-  return (
-    <g transform={`translate(${ox}, ${oy}) scale(${scale})`}>
-      {def.circuit.wires.map((w) => {
-        const fromNode = def.circuit.nodes.find((n) => n.id === w.from.node);
-        const toNode = def.circuit.nodes.find((n) => n.id === w.to.node);
-        if (!fromNode || !toNode) return null;
-        const fromGeom = nodeGeometry(fromNode, blocks);
-        const toGeom = nodeGeometry(toNode, blocks);
-        const fromPin = fromGeom.pins.find((p) => p.id === w.from.pin);
-        const toPin = toGeom.pins.find((p) => p.id === w.to.pin);
-        if (!fromPin || !toPin) return null;
-        const a = {
-          x: fromNode.x + fromPin.x,
-          y: fromNode.y + fromPin.y,
-          dir: fromPin.dir,
-        };
-        const b = {
-          x: toNode.x + toPin.x,
-          y: toNode.y + toPin.y,
-          dir: toPin.dir,
-        };
-        const on =
-          readSignalKey(snapshot, `${pathPrefix}${w.from.node}`) ||
-          readSignalKey(snapshot, `${pathPrefix}${w.from.node}/0`) ||
-          readPin(snapshot, w.from.node, w.from.pin, "out", pinWidth(fromPin));
-        return (
-          <path
-            key={w.id}
-            d={wirePathThrough(a, b, w.points)}
-            fill="none"
-            stroke={on ? COLORS.on : COLORS.off}
-            strokeWidth={strokeForWidth(pinWidth(fromPin), on) / Math.max(scale, 0.2)}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity={0.9}
-            pointerEvents="none"
-          />
-        );
-      })}
-      {def.circuit.nodes.map((node) => {
-        const geom = nodeGeometry(node, blocks);
-        const childDef =
-          node.kind === "block" && node.blockId ? blocks.get(node.blockId) : undefined;
-        let pinValues = "";
-        if (node.kind === "sevenseg") {
-          pinValues = readSevenSeg(snapshot, node.id, pathPrefix);
-        } else if (node.kind === "power") {
-          pinValues = "1";
-        } else {
-          for (const p of geom.pins) {
-            const key = `${pathPrefix}${node.id}`;
-            const lit =
-              readSignalKey(snapshot, key) ||
-              readSignalKey(snapshot, `${key}/0`) ||
-              readPin(snapshot, node.id, p.id, p.io, pinWidth(p));
-            pinValues += lit ? "1" : "0";
-          }
-        }
-        const segs =
-          childDef && !inspectMode
-            ? blockSevenSegs(childDef).map((seg) => ({
-                values: readSevenSeg(snapshot, seg.id, `${pathPrefix}${node.id}/`),
-              }))
-            : undefined;
-        const expand =
-          inspectMode &&
-          childDef &&
-          depth < 6 &&
-          nestedScale * Math.min(geom.w, geom.h) > 70;
-        return (
-          <g key={node.id} transform={`translate(${node.x}, ${node.y})`} pointerEvents="none">
-            <NodeShape
-              kind={node.kind}
-              geom={geom}
-              pinValues={pinValues}
-              label={node.label}
-              blockName={childDef?.name}
-              blockColor={childDef?.color}
-              bitValues={node.bits}
-              segOverlays={segs}
-              inspectContent={
-                expand && childDef ? (
-                  <NestedCircuitView
-                    def={childDef}
-                    blocks={blocks}
-                    snapshot={snapshot}
-                    pathPrefix={`${pathPrefix}${node.id}/`}
-                    width={geom.w}
-                    height={geom.h}
-                    depth={depth + 1}
-                    inspectMode={inspectMode}
-                    viewScale={nestedScale}
-                  />
-                ) : undefined
-              }
-            />
-          </g>
-        );
-      })}
-    </g>
-  );
-}
-
 export function Canvas({
   circuit,
   blocks,
@@ -309,10 +218,18 @@ export function Canvas({
   const [box, setBox] = useState<Box | null>(null);
   const maxZoom = inspectMode ? MAX_ZOOM_INSPECT : MAX_ZOOM;
 
+  const flat = useMemo(
+    () => (inspectMode ? flattenCircuit(circuit, blocks) : null),
+    [inspectMode, circuit, blocks],
+  );
+  const display = flat?.circuit ?? circuit;
+  /** Live switch values still come from the editable canvas. */
+  const liveById = useMemo(() => new Map(circuit.nodes.map((n) => [n.id, n])), [circuit.nodes]);
+
   const layout = useMemo(() => {
     const geoms = new Map<string, NodeGeom>();
     const pins = new Map<string, PinPosition>();
-    for (const node of circuit.nodes) {
+    for (const node of display.nodes) {
       const geom = nodeGeometry(node, blocks);
       geoms.set(node.id, geom);
       for (const p of geom.pins) {
@@ -328,7 +245,7 @@ export function Canvas({
       }
     }
     return { geoms, pins };
-  }, [circuit.nodes, blocks]);
+  }, [display.nodes, blocks]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -508,6 +425,35 @@ export function Canvas({
       gesture.current = { type: "pan", startX: e.clientX, startY: e.clientY, view, moved: false };
     };
     if (e.button === 1) return startPan();
+
+    // Inspect mode: drag anywhere to pan. A short click on a top-level input still toggles it.
+    if (inspectMode) {
+      let toggleId: string | null = null;
+      let toggleBit: number | null = null;
+      const busBit = target.closest<SVGElement>("[data-bus-bit]");
+      if (busBit?.dataset.busNode != null && busBit.dataset.busBit != null) {
+        const nodeId = busBit.dataset.busNode;
+        if (!nodeId.includes("/")) {
+          toggleId = nodeId;
+          toggleBit = Number(busBit.dataset.busBit);
+        }
+      } else {
+        const nodeId = target.closest<SVGElement>("[data-node]")?.dataset.node;
+        if (nodeId && !nodeId.includes("/") && liveById.get(nodeId)?.kind === "input") {
+          toggleId = nodeId;
+        }
+      }
+      gesture.current = {
+        type: "pan",
+        startX: e.clientX,
+        startY: e.clientY,
+        view,
+        moved: false,
+        toggleId,
+        toggleBit,
+      };
+      return;
+    }
 
     // Active routing: click a matching pin to finish, or empty space to place a turn.
     const active = draftRef.current;
@@ -717,7 +663,23 @@ export function Canvas({
 
     switch (g.type) {
       case "pan":
-        if (!g.moved && !cancelled) onSelectionChange(new Set());
+        if (!g.moved && !cancelled) {
+          if (inspectMode && g.toggleId != null) {
+            if (g.toggleBit != null) toggleBusBit(g.toggleId, g.toggleBit);
+            else {
+              const id = g.toggleId;
+              onChange(
+                {
+                  ...circuit,
+                  nodes: circuit.nodes.map((n) => (n.id === id ? { ...n, on: !n.on } : n)),
+                },
+                false,
+              );
+            }
+          } else if (!inspectMode) {
+            onSelectionChange(new Set());
+          }
+        }
         return;
       case "move":
         if (!g.moved && !cancelled && g.toggleId != null) {
@@ -797,7 +759,11 @@ export function Canvas({
   return (
     <svg
       ref={svgRef}
-      className="absolute inset-0 h-full w-full touch-none select-none outline-none"
+      className={
+        inspectMode
+          ? "absolute inset-0 h-full w-full touch-none select-none outline-none cursor-grab active:cursor-grabbing"
+          : "absolute inset-0 h-full w-full touch-none select-none outline-none"
+      }
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => finishPointer(e, false)}
@@ -821,40 +787,50 @@ export function Canvas({
       <rect width="100%" height="100%" fill="url(#simlogic-grid)" />
 
       <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-        {circuit.wires.map((w) => {
+        {display.wires.map((w) => {
           const a = layout.pins.get(`${w.from.node}:${w.from.pin}`);
           const b = layout.pins.get(`${w.to.node}:${w.to.pin}`);
           if (!a || !b || a.io !== "out" || b.io !== "in") return null;
+          const fromNode = display.nodes.find((n) => n.id === w.from.node);
+          const on = fromNode
+            ? inspectPinLit(snapshot, fromNode, w.from.pin, "out", a.width)
+            : readPin(snapshot, w.from.node, w.from.pin, "out", a.width);
           return (
             <WireView
               key={w.id}
               id={w.id}
-              d={wirePathThrough(a, b, w.points)}
-              on={readPin(snapshot, w.from.node, w.from.pin, "out", a.width)}
-              selected={selection.has(w.id)}
+              d={wirePathThrough(a, b, inspectMode ? undefined : w.points)}
+              on={on}
+              selected={!inspectMode && selection.has(w.id)}
               width={a.width}
             />
           );
         })}
 
-        {circuit.nodes.map((node) => {
+        {display.nodes.map((node) => {
           const geom = layout.geoms.get(node.id);
           if (!geom) return null;
-          const def = node.kind === "block" && node.blockId ? blocks.get(node.blockId) : undefined;
+          const def =
+            !inspectMode && node.kind === "block" && node.blockId
+              ? blocks.get(node.blockId)
+              : undefined;
+          const live = liveById.get(node.id);
           let pinValues = "";
-          for (const p of geom.pins) {
-            pinValues += readPin(snapshot, node.id, p.id, p.io, pinWidth(p)) ? "1" : "0";
+          if (node.kind === "sevenseg") {
+            const { path, local } = nestedPath(node.id);
+            pinValues = readSevenSeg(snapshot, local, path);
+          } else if (node.kind === "power") {
+            pinValues = "1";
+          } else {
+            for (const p of geom.pins) {
+              pinValues += inspectPinLit(snapshot, node, p.id, p.io, pinWidth(p)) ? "1" : "0";
+            }
           }
-          if (node.kind === "power") pinValues = "1";
           const segs = def
             ? blockSevenSegs(def).map((seg) => ({
                 values: readSevenSeg(snapshot, seg.id, `${node.id}/`),
               }))
             : undefined;
-          const expand =
-            inspectMode &&
-            def &&
-            view.k * Math.min(geom.w, geom.h) > 90;
           return (
             <g key={node.id} transform={`translate(${node.x} ${node.y})`}>
               <NodeShape
@@ -865,25 +841,12 @@ export function Canvas({
                 label={node.label}
                 blockName={def?.name}
                 blockColor={def?.color}
-                selected={selection.has(node.id)}
-                highlightPin={draftEnd?.node === node.id ? draftEnd.pin : undefined}
-                bitValues={node.bits}
-                segOverlays={expand ? undefined : segs}
-                inspectContent={
-                  expand && def ? (
-                    <NestedCircuitView
-                      def={def}
-                      blocks={blocks}
-                      snapshot={snapshot}
-                      pathPrefix={`${node.id}/`}
-                      width={geom.w}
-                      height={geom.h}
-                      depth={1}
-                      inspectMode={inspectMode}
-                      viewScale={view.k}
-                    />
-                  ) : undefined
+                selected={!inspectMode && selection.has(node.id)}
+                highlightPin={
+                  !inspectMode && draftEnd?.node === node.id ? draftEnd.pin : undefined
                 }
+                bitValues={live?.bits ?? node.bits}
+                segOverlays={segs}
               />
             </g>
           );

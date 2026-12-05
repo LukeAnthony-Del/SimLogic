@@ -60,6 +60,7 @@ import {
   type Circuit,
   type CircuitNode,
 } from "@/lib/circuit";
+import { flattenCircuit } from "@/lib/flatten";
 import {
   deleteProjectFromLibrary,
   downloadProjectFile,
@@ -835,7 +836,7 @@ export default function Workbench() {
                   {transistorCount === 1
                     ? "1 transistor"
                     : `${transistorCount} transistors`}
-                  {" · zoom into blocks to see inside"}
+                  {" · blocks expanded · drag to pan · scroll to zoom"}
                 </div>
               </div>
             )}
@@ -844,14 +845,20 @@ export default function Workbench() {
                 label={
                   inspectMode
                     ? "Turn off inspect mode"
-                    : "Inspect: count transistors and zoom into blocks"
+                    : "Inspect: expand blocks into transistors"
                 }
                 onClick={() => {
                   setInspectMode((on) => {
                     if (on) {
-                      changeView((v) => ({ ...v, k: Math.min(v.k, MAX_ZOOM) }));
+                      // Leave inspect: restore a normal zoom and refit the editable canvas.
+                      const { width, height } = areaSize();
+                      setView(fitView(canvas, blockMap, width, height));
+                      return false;
                     }
-                    return !on;
+                    const flat = flattenCircuit(canvas, blockMap).circuit;
+                    const { width, height } = areaSize();
+                    setView(fitView(flat, blockMap, width, height));
+                    return true;
                   });
                 }}
               >
