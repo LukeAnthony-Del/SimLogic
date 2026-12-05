@@ -1,4 +1,4 @@
-:HL["/SimLogic/_next/static/chunks/3b773xtjqixj6.css","style"]
+:HL["/SimLogic/_next/static/chunks/26jopr-7z8zlg.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"/_not-found","h":96,"c":"$Q2"}]]
-0:{"b":"rWhv1AJX2jpUDE0uqtARW","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"87WHmFh8aEzK9cG0v5oAC","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
