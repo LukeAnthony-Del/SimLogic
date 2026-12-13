@@ -4,140 +4,26 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
     />
     <meta name="theme-color" content="#FFFC00" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Snapchat" />
-    <meta
-      name="description"
-      content="Phone launcher for Snapchat Web. Turn on Desktop site once, sign in, and stay signed in."
-    />
+    <meta name="description" content="Snapchat" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" href="./favicon.png" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="./styles.css" />
     <title>Snapchat</title>
   </head>
   <body>
-    <main class="stage">
-      <section class="brand" aria-label="Snapchat Web launcher">
-        <div class="brand-mark">
-          <img src="./icons/logo.png" alt="Snapchat ghost logo" width="88" height="88" />
-        </div>
-        <h1>Snapchat</h1>
-        <p>
-          Built for phones. Snapchat Web blocks mobile browsers, so this app
-          walks you through Desktop site once — then you can sign in and stay
-          signed in.
-        </p>
-        <div class="actions">
-          <button class="primary" type="button" data-open-snap>Open Snapchat Web</button>
-          <button class="secondary" type="button" id="install-btn" hidden>
-            Install app
-          </button>
-        </div>
-        <div class="prefs">
-          <label>
-            <input type="checkbox" id="auto-open" />
-            Auto-open after I’ve enabled Desktop site
-          </label>
-          <label>
-            <input type="checkbox" id="phone-window" checked />
-            On computer, open in a phone-sized window
-          </label>
-        </div>
-        <p class="note">
-          Unofficial launcher. Login stays on snapchat.com — this page never
-          asks for your password.
-        </p>
-        <div class="install-hint" id="install-hint" data-show="false">
-          On Android Chrome: menu → <strong>Install app</strong> or
-          <strong>Add to Home screen</strong>.
-        </div>
-      </section>
-
-      <section class="phone-shell" aria-label="Phone setup">
-        <div class="phone-screen">
-          <div class="phone-hero">
-            <img src="./icons/logo.png" alt="" width="190" height="190" />
-            <h2>Phone setup</h2>
-            <p>
-              Snapchat Web only loads if the browser pretends it’s a computer.
-              Do this once in Chrome:
-            </p>
-          </div>
-
-          <ol class="steps" id="phone-steps">
-            <li>
-              <strong>Open Snapchat Web</strong>
-              <span>Tap the button below.</span>
-            </li>
-            <li>
-              <strong>Turn on Desktop site</strong>
-              <span>Chrome menu (⋮) → check <em>Desktop site</em> → reload.</span>
-            </li>
-            <li>
-              <strong>Sign in</strong>
-              <span>Use Snapchat’s own login. This browser remembers you.</span>
-            </li>
-          </ol>
-
-          <div class="phone-dock">
-            <button class="primary" type="button" data-open-snap>
-              Open Snapchat Web
-            </button>
-            <button class="secondary" type="button" id="install-btn-phone" hidden>
-              Install app
-            </button>
-            <label class="phone-pref">
-              <input type="checkbox" id="desktop-ready" />
-              I’ve turned on Desktop site
-            </label>
-            <label class="phone-pref">
-              <input type="checkbox" id="auto-open-phone" />
-              Auto-open next time
-            </label>
-            <div class="status" id="status" role="status"></div>
-            <p class="phone-note">
-              iPhone Safari: tap <strong>aA</strong> in the address bar →
-              <strong>Request Desktop Website</strong>.
-            </p>
-          </div>
-        </div>
-      </section>
+    <main class="lock" id="lock" aria-hidden="true">
+      <button type="button" class="corner tl" data-corner="tl" aria-label=" "></button>
+      <button type="button" class="corner tr" data-corner="tr" aria-label=" "></button>
+      <button type="button" class="corner br" data-corner="br" aria-label=" "></button>
+      <button type="button" class="corner bl" data-corner="bl" aria-label=" "></button>
     </main>
-
-    <dialog class="coach" id="coach">
-      <form method="dialog" class="coach-card">
-        <img src="./icons/logo.png" alt="" width="72" height="72" />
-        <h2>Enable Desktop site</h2>
-        <p>
-          Snapchat will say it only works on a computer until Desktop site is
-          on. That setting is what makes it work on your phone.
-        </p>
-        <ol>
-          <li>Tap <strong>Open Snapchat Web</strong>.</li>
-          <li>Open the browser menu (<strong>⋮</strong>).</li>
-          <li>Check <strong>Desktop site</strong> and reload.</li>
-          <li>Sign in. Come back here and tick “I’ve turned on Desktop site”.</li>
-        </ol>
-        <div class="coach-actions">
-          <button class="secondary" value="cancel" type="submit">Not now</button>
-          <button class="primary" value="open" type="submit" id="coach-open">
-            Open Snapchat Web
-          </button>
-        </div>
-      </form>
-    </dialog>
-
     <script src="./app.js" defer></script>
   </body>
 </html>

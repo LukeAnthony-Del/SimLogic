@@ -1,4 +1,4 @@
-const CACHE = "snap-web-v2";
+const CACHE = "snap-web-v3";
 const ASSETS = [
   "./",
   "./index.html",
@@ -6,7 +6,6 @@ const ASSETS = [
   "./app.js",
   "./manifest.webmanifest",
   "./favicon.png",
-  "./icons/logo.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/icon-maskable-512.png",
